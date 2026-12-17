@@ -61,7 +61,8 @@ Deno.serve(async (req) => {
     const slug = (sale.app_kind || 'app') + '-' + Math.random().toString(36).slice(2, 6) + '-' + Math.floor(1000 + Math.random() * 9000)
     const { data: buyer } = await admin.from('iptv_resellers').select('app_name,apps_liberados').eq('user_id', sale.buyer_id).maybeSingle()
     await admin.from('iptv_apps').insert({
-      owner_id: sale.buyer_id, slug, name: buyer?.app_name || 'Meu App',
+      owner_id: sale.buyer_id, slug, name: sale.app_name || buyer?.app_name || 'Meu App',
+      logo_url: sale.app_logo_url || null, color: sale.app_color || '#00C2FF',
       model_slug: sale.app_slug || null, kind: sale.app_kind || null,
       price_base: sale.cost_amount, price_sale: sale.amount, banner_enabled: String(sale.app_kind || '').includes('banner'),
     })
@@ -71,6 +72,22 @@ Deno.serve(async (req) => {
         await admin.from('iptv_resellers').update({ apps_liberados: [...liberados, sale.app_slug] }).eq('user_id', sale.buyer_id)
       }
     }
+  }
+
+  async function notifyOwnerApp(sale: any) {
+    if (sale.kind !== 'app_proprio' || sale.owner_notified) return
+    const { data: buyer } = sale.buyer_id ? await admin.from('iptv_resellers').select('name,email,whatsapp').eq('user_id', sale.buyer_id).maybeSingle() : { data: null }
+    const { data: cat } = sale.app_slug ? await admin.from('iptv_catalog').select('name').eq('slug', sale.app_slug).maybeSingle() : { data: null }
+    const text = 'Novo aplicativo próprio pago no Norte Painel ✅\nQuem comprou: ' + (buyer?.name || sale.buyer_email || '') + (buyer?.whatsapp ? ' (' + buyer.whatsapp + ')' : '') + '\nModelo: ' + (cat?.name || sale.app_slug || '-') + '\nNome do app: ' + (sale.app_name || '-') + '\nCor: ' + (sale.app_color || '-') + (sale.app_logo_url ? '\nLogo: ' + sale.app_logo_url : '\nLogo: a pessoa envia no WhatsApp') + '\nValor: R$ ' + Number(sale.amount || 0).toFixed(2).replace('.', ',') + '\nGerar o APK do jeito que a pessoa montou.'
+    const base = Deno.env.get('SILLYDEV_URL') || '', tok = Deno.env.get('SILLYDEV_TOKEN') || ''
+    let ok = false
+    if (base && tok) {
+      try {
+        const r = await fetch(base.replace(/\/$/, '') + '/send', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + tok }, body: JSON.stringify({ user_id: 'owner', number: '5593992084808', text }) })
+        ok = r.ok
+      } catch {}
+    }
+    await admin.from('iptv_sales').update({ owner_notified: ok, note: ok ? sale.note : 'Aviso ao dono pendente: ' + text }).eq('id', sale.id)
   }
   async function aplicarPago(sale: any) {
     if (!sale || ['pago', 'aguardando_acerto', 'acertado'].includes(sale.status)) return sale
@@ -100,6 +117,7 @@ Deno.serve(async (req) => {
       await admin.from('iptv_sales').update({ status: 'pago', paid_at: now }).eq('id', sale.id)
     }
     const { data } = await admin.from('iptv_sales').select('*').eq('id', sale.id).maybeSingle()
+    if (data?.kind === 'app_proprio') await notifyOwnerApp(data)
     return data
   }
 
@@ -169,7 +187,7 @@ Deno.serve(async (req) => {
         : cost
       const { data: sale, error: sErr } = await admin.from('iptv_sales').insert({
         seller_id: seller.user_id, buyer_id: user.id, buyer_email: user.email,
-        kind: 'app_proprio', app_kind: kind, app_slug: body.app_slug || null,
+        kind: 'app_proprio', app_kind: kind, app_slug: body.app_slug || null, app_name: String(body.app_name || '').trim() || null, app_color: String(body.app_color || '').trim() || null, app_logo_url: String(body.app_logo_url || '').trim() || null,
         amount, cost_amount: seller.role === 'master' ? cost : amount, status: 'pendente',
         pix_mode: 'manual',
       }).select().single()
