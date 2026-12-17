@@ -39,10 +39,19 @@ Deno.serve(async (req) => {
           if ((count || 0) >= plan.max_resellers) return json({ error: 'limite_master', message: 'Plano do Master cheio (' + plan.max_resellers + ' revendas). Faça upgrade do plano.' })
         }
       }
+      let userId = ''
+      let reused = false
       const { data: created, error: cErr } = await admin.auth.admin.createUser({ email, password, email_confirm: true, user_metadata: { name } })
-      if (cErr || !created?.user) return json({ error: 'criar_falhou', message: cErr?.message || 'Não foi possível criar a conta.' })
+      if (created?.user) userId = created.user.id
+      else {
+        // E-mail já tem conta: aproveita a existente e só liga no nível certo.
+        const { data: list } = await admin.auth.admin.listUsers({ page: 1, perPage: 1000 })
+        const found = (list?.users || []).find((u: any) => String(u.email || '').toLowerCase() === email)
+        if (!found) return json({ error: 'criar_falhou', message: 'Não foi possível criar a conta. Confira o e-mail e tente de novo.' })
+        userId = found.id; reused = true
+      }
       const row: Record<string, any> = {
-        user_id: created.user.id, name: name || email, email,
+        user_id: userId, name: name || email, email,
         whatsapp: String(body.whatsapp || '').replace(/\D/g, '') || null,
         role, parent_id: parentId, app_name: String(body.app_name || 'NORTE TV'),
         plano: 'mensal', creditos: 0, apps_liberados: [],
@@ -52,9 +61,9 @@ Deno.serve(async (req) => {
         const d = new Date(); d.setMonth(d.getMonth() + 1)
         row.master_plan_expires = d.toISOString().slice(0, 10)
       }
-      const { error: iErr } = await admin.from('iptv_resellers').insert(row)
-      if (iErr) { await admin.auth.admin.deleteUser(created.user.id); return json({ error: 'salvar_falhou', message: iErr.message }) }
-      return json({ ok: true, user_id: created.user.id, role, message: (role === 'master' ? 'Master' : 'Revenda') + ' cadastrado(a).' })
+      const { error: iErr } = await admin.from('iptv_resellers').upsert(row, { onConflict: 'user_id' })
+      if (iErr) { if (!reused) await admin.auth.admin.deleteUser(userId); return json({ error: 'salvar_falhou', message: 'Não foi possível salvar o cadastro. Tente de novo.' }) }
+      return json({ ok: true, user_id: userId, role, message: (role === 'master' ? 'Master' : 'Revenda') + ' cadastrado(a).' })
     }
 
     if (body.action === 'delete_account' || body.action === 'set_blocked') {
@@ -65,12 +74,43 @@ Deno.serve(async (req) => {
       if (!isOwner && target.parent_id !== user.id) return json({ error: 'sem_permissao', message: 'Você só gerencia as suas revendas.' })
       if (body.action === 'set_blocked') {
         const { error } = await admin.from('iptv_resellers').update({ blocked: !!body.blocked }).eq('user_id', targetId)
-        if (error) return json({ error: 'falhou', message: error.message })
+        if (error) return json({ error: 'falhou', message: 'Não consegui concluir agora. Tente de novo em instantes.' })
         return json({ ok: true, message: body.blocked ? 'Conta bloqueada.' : 'Conta desbloqueada.' })
       }
       await admin.from('iptv_resellers').delete().eq('user_id', targetId)
       await admin.auth.admin.deleteUser(targetId)
       return json({ ok: true, message: 'Conta excluída.' })
+    }
+
+    if (body.action === 'set_expires') {
+      const targetId = String(body.user_id || '')
+      const date = String(body.date || '')
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return json({ error: 'data_invalida', message: 'Informe a data no formato AAAA-MM-DD.' })
+      const { data: target } = await admin.from('iptv_resellers').select('user_id,role,parent_id').eq('user_id', targetId).maybeSingle()
+      if (!target || target.role === 'dono') return json({ error: 'sem_permissao', message: 'Conta não pode ser alterada.' })
+      if (!isOwner && target.parent_id !== user.id) return json({ error: 'sem_permissao', message: 'Você só gerencia as suas revendas.' })
+      const col = target.role === 'master' ? 'master_plan_expires' : 'access_expires'
+      const { error } = await admin.from('iptv_resellers').update({ [col]: date }).eq('user_id', targetId)
+      if (error) return json({ error: 'falhou', message: 'Não consegui concluir agora. Tente de novo em instantes.' })
+      return json({ ok: true, message: 'Validade atualizada para ' + date.split('-').reverse().join('/') + '.' })
+    }
+    if (body.action === 'owner_settings') {
+      if (!isOwner) return json({ error: 'sem_permissao', message: 'Só o dono edita valores.' })
+      if (body.plan_prices) {
+        for (const [id, price] of Object.entries(body.plan_prices)) {
+          const v = Number(price)
+          if (v > 0) await admin.from('iptv_master_plans').update({ price: v }).eq('id', id)
+        }
+      }
+      const patch: Record<string, any> = {}
+      if (body.combo_price != null && Number(body.combo_price) > 0) patch.combo_price = Number(body.combo_price)
+      if (body.app_prices) patch.app_prices = body.app_prices
+      if (body.access_price != null) patch.access_price = Number(body.access_price) || null
+      if (Object.keys(patch).length) {
+        const { error } = await admin.from('iptv_resellers').update(patch).eq('user_id', user.id)
+        if (error) return json({ error: 'falhou', message: 'Não consegui concluir agora. Tente de novo em instantes.' })
+      }
+      return json({ ok: true, message: 'Valores salvos ✅ valem na hora, sem atualizar o app.' })
     }
     return json({ error: 'acao_desconhecida', message: 'Ação desconhecida.' })
   } catch (e) {

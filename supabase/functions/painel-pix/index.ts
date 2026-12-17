@@ -81,6 +81,12 @@ Deno.serve(async (req) => {
       base.setMonth(base.getMonth() + 1)
       await admin.from('iptv_resellers').update({ master_plan: sale.app_slug, master_plan_expires: base.toISOString().slice(0, 10), blocked: false }).eq('user_id', sale.buyer_id)
       await admin.from('iptv_sales').update({ status: 'acertado', paid_at: now, settled_at: now }).eq('id', sale.id)
+    } else if (sale.kind === 'revenda_access' && sale.buyer_id) {
+      const { data: m } = await admin.from('iptv_resellers').select('access_expires').eq('user_id', sale.buyer_id).maybeSingle()
+      const base = m?.access_expires && m.access_expires >= now.slice(0, 10) ? new Date(m.access_expires + 'T12:00:00Z') : new Date()
+      base.setMonth(base.getMonth() + 1)
+      await admin.from('iptv_resellers').update({ access_expires: base.toISOString().slice(0, 10), blocked: false }).eq('user_id', sale.buyer_id)
+      await admin.from('iptv_sales').update({ status: 'pago', paid_at: now }).eq('id', sale.id)
     } else if (sale.kind === 'app_proprio') {
       const { data: seller } = sale.seller_id ? await admin.from('iptv_resellers').select('role').eq('user_id', sale.seller_id).maybeSingle() : { data: null }
       if (seller?.role === 'master') {
@@ -140,7 +146,7 @@ Deno.serve(async (req) => {
         else await asaas(apiKey, env, '/webhooks', 'POST', payload)
       } catch {}
       const { error } = await admin.from('iptv_asaas_configs').upsert({ user_id: user.id, api_key_encrypted: await encryptKey(service, apiKey), env, webhook_token_hash: await sha256hex(token), status: 'active', updated_at: new Date().toISOString() })
-      if (error) return json({ error: 'salvar_falhou', message: error.message })
+      if (error) return json({ error: 'salvar_falhou', message: 'Não consegui concluir agora. Tente de novo em instantes.' })
       await admin.from('iptv_resellers').update({ pix_auto: true }).eq('user_id', user.id)
       return json({ ok: true, connected: true, message: 'Pix automático conectado.' })
     }
@@ -167,7 +173,7 @@ Deno.serve(async (req) => {
         amount, cost_amount: seller.role === 'master' ? cost : amount, status: 'pendente',
         pix_mode: 'manual',
       }).select().single()
-      if (sErr) return json({ error: 'salvar_falhou', message: sErr.message })
+      if (sErr) return json({ error: 'salvar_falhou', message: 'Não consegui gerar o Pix agora. Tente de novo em instantes.' })
 
       // Master com Pix automático: cobra no Asaas dele.
       if (seller.role === 'master' && seller.pix_auto) {
@@ -206,7 +212,7 @@ Deno.serve(async (req) => {
         seller_id: owner?.user_id || null, buyer_id: user.id, buyer_email: user.email,
         kind: 'master_plan', app_slug: plan.id, amount: plan.price, cost_amount: plan.price, status: 'pendente', pix_mode: 'manual',
       }).select().single()
-      if (sErr) return json({ error: 'salvar_falhou', message: sErr.message })
+      if (sErr) return json({ error: 'salvar_falhou', message: 'Não consegui gerar o Pix agora. Tente de novo em instantes.' })
       if (body.pix_mode === 'automatico') {
         const r = await bridge({ action: 'painel_create_pix', amount: Number(plan.price), description: 'Norte Painel — ' + plan.name + ' (1 mês)', email: user.email, name: me?.name, cpf_cnpj: body.cpf_cnpj || me?.cpf_cnpj, sale_ref: sale.id })
         if (!r.error) {
@@ -218,17 +224,56 @@ Deno.serve(async (req) => {
       return json({ ok: true, sale_id: sale.id, amount: plan.price, pix_mode: 'manual', pix_key: owner?.pix_key || null, message: 'Pague no Pix normal e avise o dono para liberar o mês.' })
     }
 
+    if (body.action === 'buy_access') {
+      if (me?.role !== 'revenda') return json({ error: 'sem_permissao', message: 'Renovação de acesso é da revenda. Master renova o plano fixo.' })
+      const seller = me?.parent_id
+        ? (await admin.from('iptv_resellers').select('*').eq('user_id', me.parent_id).maybeSingle()).data
+        : owner
+      if (!seller) return json({ error: 'sem_vendedor', message: 'Vendedor não encontrado.' })
+      const amount = Number(seller.access_price || 0)
+      if (!(amount > 0)) return json({ error: 'preco_nao_definido', message: 'Quem te vendeu ainda não definiu o preço mensal do acesso. Peça para ele definir no Menu do painel.' })
+      const { data: sale, error: sErr } = await admin.from('iptv_sales').insert({
+        seller_id: seller.user_id, buyer_id: user.id, buyer_email: user.email,
+        kind: 'revenda_access', amount, cost_amount: 0, status: 'pendente', pix_mode: 'manual',
+      }).select().single()
+      if (sErr) return json({ error: 'salvar_falhou', message: 'Não consegui gerar o Pix agora. Tente de novo em instantes.' })
+      if (seller.role === 'master' && seller.pix_auto) {
+        const rec = await masterAsaas(seller.user_id)
+        const cpf = String(body.cpf_cnpj || me?.cpf_cnpj || '').replace(/\D/g, '')
+        if (rec && (cpf.length === 11 || cpf.length === 14)) {
+          try {
+            const found = await asaas(rec.key, rec.env, '/customers?email=' + encodeURIComponent(user.email || ''))
+            let customerId = found?.data?.[0]?.id
+            if (!customerId) customerId = (await asaas(rec.key, rec.env, '/customers', 'POST', { name: me?.name || user.email, email: user.email, cpfCnpj: cpf })).id
+            const cob = await asaas(rec.key, rec.env, '/payments', 'POST', { customer: customerId, billingType: 'PIX', value: amount, dueDate: new Date().toISOString().slice(0, 10), description: 'Norte Painel — renovação de acesso (1 mês)', externalReference: sale.id })
+            const qr = await asaas(rec.key, rec.env, '/payments/' + cob.id + '/pixQrCode')
+            await admin.from('iptv_sales').update({ pix_mode: 'automatico', external_id: cob.id }).eq('id', sale.id)
+            return json({ ok: true, sale_id: sale.id, amount, pix_mode: 'automatico', pix_payload: qr.payload, pix_qr_image: qr.encodedImage, message: 'Pagou, seu acesso renova sozinho por mais 1 mês.' })
+          } catch (e) { /* cai pro manual */ }
+        }
+      }
+      if (seller.role === 'dono') {
+        const r = await bridge({ action: 'painel_create_pix', amount, description: 'Norte Painel — renovação de acesso (1 mês)', email: user.email, name: me?.name, cpf_cnpj: body.cpf_cnpj || me?.cpf_cnpj, sale_ref: sale.id })
+        if (!r.error) {
+          await admin.from('iptv_sales').update({ pix_mode: 'automatico', external_id: 'gestor:' + r.payment_id }).eq('id', sale.id)
+          return json({ ok: true, sale_id: sale.id, amount, pix_mode: 'automatico', pix_payload: r.pix_payload, pix_qr_image: r.pix_qr_image, message: 'Pagou, seu acesso renova sozinho por mais 1 mês.' })
+        }
+        return json({ ok: true, sale_id: sale.id, amount, pix_mode: 'manual', pix_key: seller.pix_key || null, message: (r.message || 'Pix automático indisponível.') + ' Pague no Pix normal e avise o dono.' })
+      }
+      return json({ ok: true, sale_id: sale.id, amount, pix_mode: 'manual', pix_key: seller.pix_key || null, seller_name: seller.name, message: 'Pague no Pix direto do Master. Ele confirma e seu acesso renova por mais 1 mês.' })
+    }
+
     if (body.action === 'buy_combo') {
       const gestorEmail = String(body.gestor_email || user.email || '').trim().toLowerCase()
       const { data: sale, error: sErr } = await admin.from('iptv_sales').insert({
         seller_id: owner?.user_id || null, buyer_id: user.id, buyer_email: gestorEmail,
-        kind: 'combo_gestor', amount: 8, cost_amount: 8, status: 'pendente', pix_mode: 'automatico',
+        kind: 'combo_gestor', amount: Number(owner?.combo_price || 8), cost_amount: Number(owner?.combo_price || 8), status: 'pendente', pix_mode: 'automatico',
       }).select().single()
-      if (sErr) return json({ error: 'salvar_falhou', message: sErr.message })
+      if (sErr) return json({ error: 'salvar_falhou', message: 'Não consegui gerar o Pix agora. Tente de novo em instantes.' })
       const r = await bridge({ action: 'painel_create_combo', gestor_email: gestorEmail, name: me?.name, cpf_cnpj: body.cpf_cnpj || me?.cpf_cnpj, sale_ref: sale.id })
       if (r.error) { await admin.from('iptv_sales').update({ status: 'cancelado', note: r.message || r.error }).eq('id', sale.id); return json(r) }
       await admin.from('iptv_sales').update({ external_id: 'gestor:' + r.payment_id }).eq('id', sale.id)
-      return json({ ok: true, sale_id: sale.id, amount: 8, pix_mode: 'automatico', pix_payload: r.pix_payload, pix_qr_image: r.pix_qr_image, message: 'Pagou, o Norte Gestor libera 1 mês no e-mail ' + gestorEmail + '.' })
+      return json({ ok: true, sale_id: sale.id, amount: Number(owner?.combo_price || 8), pix_mode: 'automatico', pix_payload: r.pix_payload, pix_qr_image: r.pix_qr_image, message: 'Pagou, o Norte Gestor libera 1 mês no e-mail ' + gestorEmail + '.' })
     }
 
     if (body.action === 'check_sale') {
