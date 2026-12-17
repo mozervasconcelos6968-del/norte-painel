@@ -78,7 +78,7 @@ async function loadAll(){
     sb.from('iptv_apps').select('*').order('created_at',{ascending:false}),
     sb.from('iptv_sales').select('*').order('created_at',{ascending:false}).limit(100),
   ]);
-  catalog=c.data||[];plans=p.data||[];people=pe.data||[];clients=cl.data||[];dnsList=dn.data||[];myApps=ap.data||[];sales=sa.data||[];
+  catalog=c.data||[];plans=p.data||[];people=pe.data||[];clients=cl.data||[];dnsList=dn.data||[];myApps=(ap.data||[]).filter(a=>a.owner_id===me.user_id);sales=sa.data||[];
   const fresh=people.find(x=>x.user_id===me.user_id);if(fresh)me=fresh;
 }
 function roleName(r){return {dono:'Dono',master:'Master',revenda:'Revenda'}[r]||r}
