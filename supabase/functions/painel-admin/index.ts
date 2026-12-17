@@ -1,0 +1,79 @@
+// painel-admin: dono cadastra Master/revenda, Master cadastra revenda dele.
+// Master NÃO cadastra Master. Senha definida por quem cadastra, nunca logada.
+import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
+const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type', 'Access-Control-Allow-Methods': 'POST, OPTIONS' }
+const json = (o: unknown, s = 200) => new Response(JSON.stringify(o), { status: s, headers: { ...cors, 'Content-Type': 'application/json' } })
+
+Deno.serve(async (req) => {
+  if (req.method === 'OPTIONS') return new Response('ok', { headers: cors })
+  const url = Deno.env.get('SUPABASE_URL')!, anon = Deno.env.get('SUPABASE_ANON_KEY')!, service = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!
+  const admin = createClient(url, service)
+  const body = await req.json().catch(() => ({})) as Record<string, any>
+  const authHeader = req.headers.get('Authorization') || ''
+  const checker = createClient(url, anon, { global: { headers: { Authorization: authHeader } } })
+  const { data: { user }, error: uerr } = await checker.auth.getUser(authHeader.replace('Bearer ', ''))
+  if (uerr || !user) return json({ error: 'nao_autorizado', message: 'Sessão expirada. Saia e entre de novo.' })
+  const { data: me } = await admin.from('iptv_resellers').select('*').eq('user_id', user.id).maybeSingle()
+  const isOwner = me?.role === 'dono' || String(user.email || '').toLowerCase() === 'mozervasconcelos6968@gmail.com'
+  const myRole = isOwner ? 'dono' : (me?.role || 'sem_acesso')
+  if (!me && !isOwner) return json({ error: 'sem_acesso', message: 'Conta sem acesso ao painel.' })
+
+  try {
+    if (body.action === 'create_account') {
+      const role = String(body.role || 'revenda')
+      const email = String(body.email || '').trim().toLowerCase()
+      const password = String(body.password || '')
+      const name = String(body.name || '').trim()
+      if (!email.includes('@')) return json({ error: 'email_invalido', message: 'Informe um e-mail válido.' })
+      if (password.length < 6) return json({ error: 'senha_curta', message: 'Senha com pelo menos 6 caracteres.' })
+      if (role === 'master' && !isOwner) return json({ error: 'sem_permissao', message: 'Só o dono cadastra Master.' })
+      if (role === 'revenda' && !isOwner && myRole !== 'master') return json({ error: 'sem_permissao', message: 'Revenda não cadastra conta.' })
+      if (!['master', 'revenda'].includes(role)) return json({ error: 'papel_invalido', message: 'Papel inválido.' })
+      const parentId = role === 'revenda' && myRole === 'master' ? user.id : (body.parent_id || null)
+      // limite do plano do Master
+      if (parentId) {
+        const { data: master } = await admin.from('iptv_resellers').select('master_plan').eq('user_id', parentId).maybeSingle()
+        const { data: plan } = await admin.from('iptv_master_plans').select('max_resellers').eq('id', master?.master_plan || 'master_100').maybeSingle()
+        if (plan?.max_resellers) {
+          const { count } = await admin.from('iptv_resellers').select('user_id', { count: 'exact', head: true }).eq('parent_id', parentId).eq('role', 'revenda')
+          if ((count || 0) >= plan.max_resellers) return json({ error: 'limite_master', message: 'Plano do Master cheio (' + plan.max_resellers + ' revendas). Faça upgrade do plano.' })
+        }
+      }
+      const { data: created, error: cErr } = await admin.auth.admin.createUser({ email, password, email_confirm: true, user_metadata: { name } })
+      if (cErr || !created?.user) return json({ error: 'criar_falhou', message: cErr?.message || 'Não foi possível criar a conta.' })
+      const row: Record<string, any> = {
+        user_id: created.user.id, name: name || email, email,
+        whatsapp: String(body.whatsapp || '').replace(/\D/g, '') || null,
+        role, parent_id: parentId, app_name: String(body.app_name || 'NORTE TV'),
+        plano: 'mensal', creditos: 0, apps_liberados: [],
+      }
+      if (role === 'master') {
+        row.master_plan = ['master_100', 'master_200', 'master_ilimitado'].includes(body.master_plan) ? body.master_plan : 'master_100'
+        const d = new Date(); d.setMonth(d.getMonth() + 1)
+        row.master_plan_expires = d.toISOString().slice(0, 10)
+      }
+      const { error: iErr } = await admin.from('iptv_resellers').insert(row)
+      if (iErr) { await admin.auth.admin.deleteUser(created.user.id); return json({ error: 'salvar_falhou', message: iErr.message }) }
+      return json({ ok: true, user_id: created.user.id, role, message: (role === 'master' ? 'Master' : 'Revenda') + ' cadastrado(a).' })
+    }
+
+    if (body.action === 'delete_account' || body.action === 'set_blocked') {
+      const targetId = String(body.user_id || '')
+      const { data: target } = await admin.from('iptv_resellers').select('user_id,role,parent_id').eq('user_id', targetId).maybeSingle()
+      if (!target) return json({ error: 'nao_encontrado', message: 'Conta não encontrada.' })
+      if (target.role === 'dono') return json({ error: 'sem_permissao', message: 'A conta do dono não pode ser alterada.' })
+      if (!isOwner && target.parent_id !== user.id) return json({ error: 'sem_permissao', message: 'Você só gerencia as suas revendas.' })
+      if (body.action === 'set_blocked') {
+        const { error } = await admin.from('iptv_resellers').update({ blocked: !!body.blocked }).eq('user_id', targetId)
+        if (error) return json({ error: 'falhou', message: error.message })
+        return json({ ok: true, message: body.blocked ? 'Conta bloqueada.' : 'Conta desbloqueada.' })
+      }
+      await admin.from('iptv_resellers').delete().eq('user_id', targetId)
+      await admin.auth.admin.deleteUser(targetId)
+      return json({ ok: true, message: 'Conta excluída.' })
+    }
+    return json({ error: 'acao_desconhecida', message: 'Ação desconhecida.' })
+  } catch (e) {
+    return json({ error: 'falha', message: String((e as Error).message || e) })
+  }
+})

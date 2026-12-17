@@ -1,0 +1,303 @@
+<!DOCTYPE html>
+<html lang="pt-BR"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Norte Painel</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+*{box-sizing:border-box;margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+body{background:#000;color:#eaf6ff;min-height:100dvh}
+:root{--neon:#00cfff;--card:#07121c;--line:#0e2a3d;--mut:#8fb8cc;--ok:#2ee66b;--warn:#ffb020;--bad:#ff4d6d}
+.wrap{max-width:560px;margin:0 auto;padding:16px 14px 110px}
+.logo{font-size:30px;font-weight:900;letter-spacing:.5px}.logo b{color:var(--neon);text-shadow:0 0 14px #00cfff88}
+.sub{color:var(--mut);font-size:13px;margin:4px 0 18px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px;margin:12px 0;box-shadow:0 0 18px #00cfff14}
+input,select{width:100%;background:#02090f;border:1px solid var(--line);color:#fff;border-radius:12px;padding:13px;margin:6px 0;font-size:16px}
+button{width:100%;background:var(--neon);color:#00131c;border:0;border-radius:12px;padding:14px;font-size:16px;font-weight:800;margin:8px 0;cursor:pointer}
+button.ghost{background:transparent;color:var(--neon);border:1px solid var(--neon)}
+button.small{width:auto;padding:8px 12px;font-size:13px;margin:4px 4px 0 0}
+button.danger{background:transparent;color:var(--bad);border:1px solid var(--bad)}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.metric{font-size:26px;font-weight:900;color:var(--neon)} .lbl{color:var(--mut);font-size:12px;text-transform:uppercase;letter-spacing:.6px}
+.row{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:11px 0;border-bottom:1px solid var(--line)}
+.row:last-child{border-bottom:0}.mut{color:var(--mut);font-size:13px}.tag{display:inline-block;padding:2px 8px;border-radius:99px;font-size:11px;font-weight:800;background:#0e2a3d;color:var(--neon)}
+.tag.ok{color:var(--ok)}.tag.warn{color:var(--warn)}.tag.bad{color:var(--bad)}
+nav{position:fixed;left:0;right:0;bottom:0;background:#02090ff2;border-top:1px solid var(--line);display:flex;justify-content:center;z-index:9}
+nav div{max-width:560px;width:100%;display:flex}
+nav button{flex:1;background:none;color:var(--mut);border-radius:0;margin:0;padding:13px 2px;font-size:13px}
+nav button.on{color:var(--neon);text-shadow:0 0 10px #00cfff88}
+.foot{text-align:center;color:var(--mut);font-size:12px;padding:14px}
+.tabs{display:flex;gap:6px;margin:10px 0}.tabs button{flex:1;background:#07121c;color:var(--mut);border:1px solid var(--line);padding:10px 2px;font-size:13px}
+.tabs button.on{color:#00131c;background:var(--neon)}
+h2{font-size:20px;margin:14px 0 4px}h3{font-size:16px;margin:8px 0}
+#msg{position:fixed;top:14px;left:50%;transform:translateX(-50%);background:#06263a;border:1px solid var(--neon);color:#fff;padding:12px 16px;border-radius:12px;z-index:99;display:none;max-width:92vw;text-align:center}
+.qr{width:220px;max-width:80vw;display:block;margin:10px auto;background:#fff;padding:8px;border-radius:12px}
+textarea{width:100%;background:#02090f;border:1px solid var(--line);color:#fff;border-radius:12px;padding:10px;font-size:13px}
+.hidden{display:none}
+</style></head><body>
+<div id="msg"></div>
+<div class="wrap" id="app"></div>
+<script>
+const SB_URL='https://pqmozmtdzljyqgupyevn.supabase.co';
+const SB_ANON='eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InBxbW96bXRkemxqeXFndXB5ZXZuIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY4NzgwMTUsImV4cCI6MjExMjQ1NDAxNX0.IwYG8i7w2eRERr46HL2ReGPhqKA_zhCu6iwIH-0ZqsQ';
+const sb=supabase.createClient(SB_URL,SB_ANON);
+let me=null,catalog=[],plans=[],people=[],clients=[],dnsList=[],myApps=[],sales=[],tab='inicio',utab='clientes',pixBox=null;
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const money=v=>'R$ '+Number(v||0).toFixed(2).replace('.',',');
+const dt=d=>d?new Date(d).toLocaleDateString('pt-BR'):'—';
+function msg(t){const m=$('msg');m.textContent=t;m.style.display='block';setTimeout(()=>m.style.display='none',4200)}
+async function fn(name,body){const {data,error}=await sb.functions.invoke(name,{body});if(error)throw new Error(error.message);if(data?.error)throw new Error(data.message||data.error);return data}
+
+async function boot(){
+  const {data:{session}}=await sb.auth.getSession();
+  if(!session)return loginView();
+  const {data}=await sb.from('iptv_resellers').select('*').eq('user_id',session.user.id).maybeSingle();
+  if(!data){await sb.auth.signOut();return loginView('Conta sem acesso ao painel. Fale com quem te cadastrou.')}
+  me=data;await loadAll();render();
+}
+function loginView(err=''){
+  $('app').innerHTML=`<div style="padding-top:12vh"><div class="logo">NORTE <b>PAINEL</b></div>
+  <p class="sub">Bem-vindo de volta. Entre com seu e-mail e senha.</p>
+  ${err?`<div class="card" style="color:var(--warn)">${esc(err)}</div>`:''}
+  <div class="card"><input id="email" type="email" placeholder="E-mail" autocomplete="username">
+  <input id="pass" type="password" placeholder="Senha" autocomplete="current-password">
+  <button onclick="doLogin()">Entrar</button></div>
+  <div class="foot">Norte Painel — © 2026 Norte Coders</div></div>`;
+}
+async function doLogin(){
+  const {error}=await sb.auth.signInWithPassword({email:$('email').value.trim(),password:$('pass').value});
+  if(error)return msg('Não entrou: '+error.message);boot();
+}
+async function loadAll(){
+  const [c,p,pe,cl,dn,ap,sa]=await Promise.all([
+    sb.from('iptv_catalog').select('*').order('sort'),
+    sb.from('iptv_master_plans').select('*').order('price'),
+    sb.from('iptv_resellers').select('*').order('created_at'),
+    sb.from('iptv_clients').select('*').order('created_at',{ascending:false}),
+    sb.from('iptv_dns').select('*').order('created_at'),
+    sb.from('iptv_apps').select('*').order('created_at',{ascending:false}),
+    sb.from('iptv_sales').select('*').order('created_at',{ascending:false}).limit(100),
+  ]);
+  catalog=c.data||[];plans=p.data||[];people=pe.data||[];clients=cl.data||[];dnsList=dn.data||[];myApps=ap.data||[];sales=sa.data||[];
+  const fresh=people.find(x=>x.user_id===me.user_id);if(fresh)me=fresh;
+}
+function roleName(r){return {dono:'Dono',master:'Master',revenda:'Revenda'}[r]||r}
+function nav(){
+  const items=[['inicio','Início'],['usuarios','Usuários'],['apps','Apps'],['menu','Menu']];
+  return `<nav><div>${items.map(([k,n])=>`<button class="${tab===k?'on':''}" onclick="tab='${k}';render()">${n}</button>`).join('')}</div></nav>
+  <div class="foot">Norte Painel — © 2026 Norte Coders</div>`;
+}
+function render(){
+  let h=`<div class="logo">NORTE <b>PAINEL</b></div><p class="sub">${esc(me.name||me.email)} · ${roleName(me.role)}${me.role==='master'&&me.master_plan_expires?' · plano até '+dt(me.master_plan_expires):''}</p>`;
+  if(pixBox)h+=pixView();
+  h+= tab==='inicio'?homeView():tab==='usuarios'?usersView():tab==='apps'?appsView():menuView();
+  h+=nav();$('app').innerHTML=h;
+}
+function pixView(){
+  const p=pixBox;
+  return `<div class="card"><h3>Pagamento ${money(p.amount)}</h3><p class="mut">${esc(p.message||'')}</p>
+  ${p.pix_qr_image?`<img class="qr" src="data:image/png;base64,${p.pix_qr_image}">`:''}
+  ${p.pix_payload?`<textarea rows="3" readonly>${esc(p.pix_payload)}</textarea><button class="ghost" onclick="navigator.clipboard.writeText(\`${p.pix_payload}\`);msg('Pix copia e cola copiado')">Copiar Pix copia e cola</button>`:''}
+  ${p.pix_key?`<p>Chave Pix: <b>${esc(p.pix_key)}</b></p><button class="ghost" onclick="navigator.clipboard.writeText('${esc(p.pix_key)}');msg('Chave copiada')">Copiar chave Pix</button>`:''}
+  ${p.sale_id?`<button onclick="checkSale('${p.sale_id}')">Já paguei, verificar</button>`:''}
+  <button class="ghost" onclick="pixBox=null;render()">Fechar</button></div>`;
+}
+async function checkSale(id){
+  try{const r=await fn('painel-pix',{action:'check_sale',sale_id:id});
+    msg(r.paid?'Pagamento confirmado ✅':'Ainda não caiu. Espera um pouco e verifica de novo.');
+    if(r.paid)pixBox=null;await loadAll();render();
+  }catch(e){msg(e.message)}
+}
+function homeView(){
+  const receita=sales.filter(s=>s.seller_id===me.user_id&&['pago','aguardando_acerto','acertado'].includes(s.status)).reduce((a,s)=>a+Number(s.amount||0),0);
+  const masters=people.filter(x=>x.role==='master').length;
+  const revendas=people.filter(x=>x.role==='revenda'&&(me.role==='dono'||x.parent_id===me.user_id)).length;
+  const plan=plans.find(p=>p.id===me.master_plan);
+  let h=`<div class="grid">
+    <div class="card"><div class="lbl">Receita</div><div class="metric">${money(receita)}</div></div>
+    <div class="card"><div class="lbl">Meus clientes</div><div class="metric">${clients.length}</div><div class="mut">ilimitado</div></div>
+    ${me.role!=='revenda'?`<div class="card"><div class="lbl">Revendas</div><div class="metric">${revendas}</div>${me.role==='master'&&plan?`<div class="mut">limite ${plan.max_resellers||'ilimitado'} · ${money(plan.price)}/mês</div>`:''}</div>`:''}
+    ${me.role==='dono'?`<div class="card"><div class="lbl">Masters</div><div class="metric">${masters}</div></div>`:''}
+    <div class="card"><div class="lbl">Meus aplicativos</div><div class="metric">${myApps.length}</div></div>
+  </div>`;
+  if(me.role!=='dono')h+=`<div class="card"><h3>Norte Gestor por ${money(8)}/mês</h3>
+    <p class="mut">Preço único para quem usa o Norte Painel. Pagou aqui, libera 1 mês no Gestor.</p>
+    <input id="comboEmail" placeholder="E-mail do Norte Gestor" value="${esc(me.email||'')}">
+    <input id="comboCpf" placeholder="CPF ou CNPJ (só na primeira vez)" inputmode="numeric">
+    <button onclick="buyCombo()">Pagar ${money(8)} e liberar o Gestor</button></div>`;
+  h+=`<div class="card"><h3>Últimas vendas</h3>${sales.slice(0,5).map(saleRow).join('')||'<p class="mut">Nenhuma venda ainda.</p>'}</div>`;
+  return h;
+}
+async function buyCombo(){
+  try{pixBox=await fn('painel-pix',{action:'buy_combo',gestor_email:$('comboEmail').value,cpf_cnpj:$('comboCpf').value});render();scrollTo(0,0)}
+  catch(e){msg(e.message)}
+}
+function saleRow(s){
+  const st={pendente:['Pendente','warn'],pago:['Pago','ok'],aguardando_acerto:['Aguardando acerto','warn'],acertado:['Acertado','ok'],cancelado:['Cancelado','bad']}[s.status]||[s.status,''];
+  const kind={app_proprio:'App próprio',master_plan:'Plano Master',combo_gestor:'Combo Gestor'}[s.kind]||s.kind;
+  let actions='';
+  if(s.status==='pendente'&&s.seller_id===me.user_id)actions+=`<button class="small" onclick="saleAction('mark_manual_paid','${s.id}')">Confirmar Pix recebido</button>`;
+  if(s.status==='pendente'&&s.buyer_id===me.user_id)actions+=`<button class="small ghost" onclick="checkSale('${s.id}')">Verificar pagamento</button>`;
+  if(s.status==='aguardando_acerto'&&me.role==='dono')actions+=`<button class="small" onclick="saleAction('settle','${s.id}')">Marcar acerto e liberar</button>`;
+  return `<div class="row"><div><b>${kind}</b> · ${money(s.amount)}<div class="mut">${dt(s.created_at)} · ${esc(s.buyer_email||'')} ${s.cost_amount&&me.role!=='revenda'?'· parte Norte Coders '+money(s.cost_amount):''}</div>${actions}</div><span class="tag ${st[1]}">${st[0]}</span></div>`;
+}
+async function saleAction(action,id){
+  try{const r=await fn('painel-pix',{action,sale_id:id});msg(r.message||'Feito ✅');await loadAll();render()}catch(e){msg(e.message)}
+}
+function usersView(){
+  const tabs=[['clientes','Clientes']];
+  if(me.role!=='revenda')tabs.push(['revendas','Revendas']);
+  if(me.role==='dono')tabs.push(['masters','Masters']);
+  tabs.push(['dns','Minhas DNS']);
+  let h=`<div class="tabs">${tabs.map(([k,n])=>`<button class="${utab===k?'on':''}" onclick="utab='${k}';render()">${n}</button>`).join('')}</div>`;
+  if(utab==='clientes')h+=clientsView();
+  else if(utab==='dns')h+=dnsView();
+  else h+=peopleView(utab==='masters'?'master':'revenda');
+  return h;
+}
+function clientsView(){
+  let h=`<div class="card"><h3>Novo cliente final</h3>
+  <input id="cName" placeholder="Nome do cliente">
+  <select id="cDns"><option value="">Selecione a DNS cadastrada</option>${dnsList.map(d=>`<option value="${d.id}">${esc(d.label)} — ${esc(d.dns)}</option>`).join('')}</select>
+  <input id="cLogin" placeholder="Login do cliente"><input id="cPass" placeholder="Senha do cliente">
+  <input id="cValue" placeholder="Valor (opcional)" inputmode="decimal">
+  <p class="mut">Vencimento automático: 1 ano após o cadastro.</p>
+  <button onclick="createClient()">Cadastrar cliente</button></div>`;
+  h+=`<div class="card"><h3>Meus clientes (${clients.length})</h3>`+ (clients.map(c=>{
+    const venc=c.expires_at&&new Date(c.expires_at)<new Date();
+    return `<div class="row"><div><b>${esc(c.name||c.login)}</b> <span class="tag ${c.blocked||venc?'bad':'ok'}">${c.blocked?'Bloqueado':venc?'Vencido':'Ativo'}</span>
+    <div class="mut">login ${esc(c.login)} · vence ${dt(c.expires_at)}</div>
+    <button class="small ghost" onclick="toggleClient('${c.id}',${!c.blocked})">${c.blocked?'Desbloquear':'Bloquear'}</button>
+    <button class="small danger" onclick="delClient('${c.id}')">Deletar</button></div></div>`}).join('')||'<p class="mut">Nenhum cliente ainda.</p>')+'</div>';
+  return h;
+}
+async function createClient(){
+  const login=$('cLogin').value.trim();if(!login)return msg('Coloca o login do cliente.');
+  const {error}=await sb.from('iptv_clients').insert({reseller_id:me.user_id,name:$('cName').value.trim()||login,login,senha:$('cPass').value,dns_id:$('cDns').value||null,value:parseFloat(($('cValue').value||'').replace(',','.'))||null});
+  if(error)return msg(error.message);msg('Cliente cadastrado ✅ vence em 1 ano');await loadAll();render();
+}
+async function toggleClient(id,blocked){const {error}=await sb.from('iptv_clients').update({blocked}).eq('id',id);if(error)return msg(error.message);await loadAll();render()}
+async function delClient(id){if(!confirm('Deletar este cliente?'))return;const {error}=await sb.from('iptv_clients').delete().eq('id',id);if(error)return msg(error.message);await loadAll();render()}
+function dnsView(){
+  let h=`<div class="card"><h3>Cadastrar DNS</h3><input id="dLabel" placeholder="Nome (ex.: Servidor 1)">
+  <input id="dDns" placeholder="Endereço da DNS (URL)"><input id="dNote" placeholder="Observação (opcional)">
+  <button onclick="createDns()">Salvar DNS</button></div>`;
+  h+=`<div class="card"><h3>Minhas DNS (${dnsList.length})</h3>`+(dnsList.map(d=>`<div class="row"><div><b>${esc(d.label)}</b>${d.is_primary?' <span class="tag">principal</span>':''}<div class="mut">${esc(d.dns)} ${esc(d.note||'')}</div>
+  <button class="small ghost" onclick="primaryDns('${d.id}')">Tornar principal</button>
+  <button class="small danger" onclick="delDns('${d.id}')">Deletar</button></div></div>`).join('')||'<p class="mut">Nenhuma DNS ainda.</p>')+'</div>';
+  return h;
+}
+async function createDns(){
+  const {error}=await sb.from('iptv_dns').insert({reseller_id:me.user_id,label:$('dLabel').value.trim(),dns:$('dDns').value.trim(),note:$('dNote').value.trim()||null});
+  if(error)return msg(error.message);msg('DNS salva ✅');await loadAll();render();
+}
+async function primaryDns(id){await sb.from('iptv_dns').update({is_primary:false}).eq('reseller_id',me.user_id);await sb.from('iptv_dns').update({is_primary:true}).eq('id',id);await loadAll();render()}
+async function delDns(id){if(!confirm('Deletar esta DNS?'))return;const {error}=await sb.from('iptv_dns').delete().eq('id',id);if(error)return msg(error.message);await loadAll();render()}
+function peopleView(role){
+  const list=people.filter(x=>x.role===role&&(role==='master'||me.role==='dono'||x.parent_id===me.user_id));
+  let h=`<div class="card"><h3>Cadastrar ${role==='master'?'Master':'revenda'}</h3>
+  <input id="pName" placeholder="Nome"><input id="pEmail" type="email" placeholder="E-mail (login)">
+  <input id="pPass" placeholder="Senha inicial"><input id="pWhats" placeholder="WhatsApp" inputmode="numeric">
+  ${role==='master'?`<select id="pPlan">${plans.map(p=>`<option value="${p.id}">${esc(p.name)} — ${money(p.price)}/mês</option>`).join('')}</select>`:''}
+  <button onclick="createPerson('${role}')">Cadastrar</button></div>`;
+  h+=`<div class="card"><h3>${role==='master'?'Masters':'Revendas'} (${list.length})</h3>`+(list.map(x=>`<div class="row"><div><b>${esc(x.name||x.email)}</b> <span class="tag ${x.blocked?'bad':'ok'}">${x.blocked?'Bloqueado':'Ativo'}</span>
+    <div class="mut">${esc(x.email||'')}${x.role==='master'&&x.master_plan_expires?' · plano até '+dt(x.master_plan_expires):''}</div>
+    <button class="small ghost" onclick="personAction('set_blocked','${x.user_id}',${!x.blocked})">${x.blocked?'Desbloquear':'Bloquear'}</button>
+    <button class="small danger" onclick="if(confirm('Excluir esta conta?'))personAction('delete_account','${x.user_id}')">Excluir</button></div></div>`).join('')||'<p class="mut">Nenhum ainda.</p>')+'</div>';
+  return h;
+}
+async function createPerson(role){
+  try{const r=await fn('painel-admin',{action:'create_account',role,name:$('pName').value,email:$('pEmail').value,password:$('pPass').value,whatsapp:$('pWhats').value,master_plan:$('pPlan')?.value});
+  msg(r.message);await loadAll();render()}catch(e){msg(e.message)}
+}
+async function personAction(action,id,blocked){
+  try{const r=await fn('painel-admin',{action,user_id:id,blocked});msg(r.message);await loadAll();render()}catch(e){msg(e.message)}
+}
+function appsView(){
+  const plats=[['android','Android / TV Box'],['windows','Windows'],['samsung','Samsung'],['lg','LG'],['roku','Roku']];
+  let h='<h2>Aplicativos por plataforma</h2>';
+  for(const [k,n] of plats){
+    const items=catalog.filter(c=>c.platform===k);if(!items.length)continue;
+    h+=`<div class="card"><h3>${n}</h3>`+items.map(c=>`<div class="row"><b>${esc(c.name)}</b><span class="tag ${c.status==='em_breve'?'warn':'ok'}">${c.status==='em_breve'?'Em breve':'Disponível'}</span></div>`).join('')+'</div>';
+  }
+  const kinds=[['painel_banner','Painel + banner'],['painel','Painel sem banner'],['universal_banner','Universal + banner'],['universal','Universal sem banner']];
+  h+=`<div class="card"><h3>Meu aplicativo próprio (pago uma vez)</h3>
+  <p class="mut">${me.parent_id?'Pix direto do Master, acerto manual com a Norte Coders.':'Pix normal sem taxa ou automático.'}</p>
+  <select id="buyKind">${kinds.map(([k,n])=>`<option value="${k}">${n}</option>`).join('')}</select>
+  <select id="buyModel"><option value="">Modelo (opcional)</option>${catalog.filter(c=>c.status!=='em_breve').map(c=>`<option value="${c.slug}">${esc(c.name)} (${c.platform})</option>`).join('')}</select>
+  <input id="buyCpf" placeholder="CPF ou CNPJ (Pix automático)" inputmode="numeric">
+  <button onclick="buyApp('manual')">Comprar no Pix normal</button>
+  <button class="ghost" onclick="buyApp('automatico')">Comprar no Pix automático</button></div>`;
+  h+=`<div class="card"><h3>Meus aplicativos (${myApps.length})</h3>`+(myApps.map(a=>`<div style="padding:10px 0;border-bottom:1px solid var(--line)">
+    <b>${esc(a.name)}</b> <span class="tag">${esc(a.slug)}</span><div class="mut">${esc(a.platform||'android')} ${a.downloader_code?'· Downloader '+esc(a.downloader_code):''}</div>
+    <input id="an-${a.id}" value="${esc(a.name)}" placeholder="Nome do app">
+    <input id="al-${a.id}" value="${esc(a.logo_url||'')}" placeholder="URL da logo">
+    <input id="ac-${a.id}" type="color" value="${/^#[0-9a-f]{6}$/i.test(a.color||'')?a.color:'#00cfff'}" style="height:48px;padding:4px">
+    <input id="aw-${a.id}" value="${esc(a.whatsapp||'')}" placeholder="WhatsApp do app">
+    ${a.download_url?`<div class="mut">Download: ${esc(a.download_url)}</div>`:''}
+    <button class="small" onclick="saveApp('${a.id}')">Salvar nome, logo e cor</button></div>`).join('')||'<p class="mut">Nenhum aplicativo ainda. Compre o seu acima.</p>')+'</div>';
+  return h;
+}
+async function buyApp(mode){
+  try{pixBox=await fn('painel-pix',{action:'buy_app',app_kind:$('buyKind').value,app_slug:$('buyModel').value||null,cpf_cnpj:$('buyCpf').value,pix_mode:mode});
+  await loadAll();render();scrollTo(0,0)}catch(e){msg(e.message)}
+}
+async function saveApp(id){
+  const {error}=await sb.from('iptv_apps').update({name:$('an-'+id).value,logo_url:$('al-'+id).value||null,color:$('ac-'+id).value,whatsapp:$('aw-'+id).value||null}).eq('id',id);
+  if(error)return msg(error.message);msg('Aplicativo atualizado ✅ o app lê do painel');await loadAll();render();
+}
+function menuView(){
+  const kinds=[['painel_banner','Painel + banner'],['painel','Painel sem banner'],['universal_banner','Universal + banner'],['universal','Universal sem banner']];
+  let h=`<div class="card"><h3>Meu perfil</h3>
+  <input id="mName" value="${esc(me.name||'')}" placeholder="Nome">
+  <input id="mApp" value="${esc(me.app_name||'')}" placeholder="Nome do meu aplicativo">
+  <input id="mLogo" value="${esc(me.logo_url||'')}" placeholder="URL da logo">
+  <input id="mWhats" value="${esc(me.whatsapp||'')}" placeholder="WhatsApp">
+  <input id="mPix" value="${esc(me.pix_key||'')}" placeholder="Minha chave Pix">
+  <button onclick="saveProfile()">Salvar perfil</button></div>`;
+  if(me.role==='master'){
+    h+=`<div class="card"><h3>Área do Master</h3><p class="mut">Pix direto seu, acerto manual com a Norte Coders. Defina seu preço de venda do aplicativo próprio:</p>
+    ${kinds.map(([k,n])=>`<label class="mut">${n}</label><input id="sp-${k}" inputmode="decimal" value="${esc(me.sale_prices?.[k]??me.app_prices?.[k]??'')}">`).join('')}
+    <button onclick="savePrices()">Salvar preços</button>
+    <h3 style="margin-top:16px">Pix automático (opcional)</h3>
+    <p class="mut">${me.pix_auto?'Conectado ✅ as revendas pagam e libera sozinho.':'Conecte seu Asaas para receber automático. A taxa é da sua conta.'}</p>
+    <input id="asaasKey" placeholder="Chave de API do Asaas" type="password">
+    <button class="ghost" onclick="connectAsaas()">Conectar Asaas</button>
+    ${me.pix_auto?'<button class="danger" onclick="disconnectAsaas()">Desconectar</button>':''}
+    <h3 style="margin-top:16px">Meu plano fixo</h3>
+    ${plans.map(p=>`<div class="row"><div><b>${esc(p.name)}</b><div class="mut">${money(p.price)}/mês · até ${p.max_resellers||'ilimitado'} revendas</div></div>
+      <button class="small ${me.master_plan===p.id?'':'ghost'}" onclick="buyPlan('${p.id}')">${me.master_plan===p.id?'Renovar':'Assinar'}</button></div>`).join('')}
+    <input id="planCpf" placeholder="CPF ou CNPJ (Pix automático)" inputmode="numeric"></div>`;
+  }
+  if(me.role==='dono'){
+    const acerto=sales.filter(s=>s.status==='aguardando_acerto');
+    h+=`<div class="card"><h3>Acerto manual com Masters</h3>
+    <p class="mut">A acertar: <b>${money(acerto.reduce((a,s)=>a+Number(s.cost_amount||0),0))}</b> · já acertado: ${money(sales.filter(s=>s.status==='acertado').reduce((a,s)=>a+Number(s.cost_amount||0),0))}</p>
+    ${sales.slice(0,20).map(saleRow).join('')||'<p class="mut">Nenhuma venda ainda.</p>'}</div>`;
+  }else{
+    h+=`<div class="card"><h3>Minhas vendas e compras</h3>${sales.slice(0,20).map(saleRow).join('')||'<p class="mut">Nada ainda.</p>'}</div>`;
+  }
+  h+=`<button class="danger" onclick="sb.auth.signOut().then(()=>location.reload())">Sair</button>`;
+  return h;
+}
+async function saveProfile(){
+  const {error}=await sb.from('iptv_resellers').update({name:$('mName').value,app_name:$('mApp').value,logo_url:$('mLogo').value||null,whatsapp:$('mWhats').value.replace(/\D/g,'')||null,pix_key:$('mPix').value.trim()||null}).eq('user_id',me.user_id);
+  if(error)return msg(error.message);msg('Perfil salvo ✅');await loadAll();render();
+}
+async function savePrices(){
+  const prices={};for(const k of ['painel_banner','painel','universal_banner','universal'])prices[k]=parseFloat(($('sp-'+k).value||'').replace(',','.'))||null;
+  const {error}=await sb.from('iptv_resellers').update({sale_prices:prices}).eq('user_id',me.user_id);
+  if(error)return msg(error.message);msg('Preços salvos ✅');await loadAll();render();
+}
+async function connectAsaas(){
+  try{const r=await fn('painel-pix',{action:'asaas_connect',api_key:$('asaasKey').value,env:'production'});msg(r.message);await loadAll();render()}catch(e){msg(e.message)}
+}
+async function disconnectAsaas(){
+  try{await fn('painel-pix',{action:'asaas_disconnect'});msg('Desconectado');await loadAll();render()}catch(e){msg(e.message)}
+}
+async function buyPlan(id){
+  try{pixBox=await fn('painel-pix',{action:'buy_master_plan',plan_id:id,pix_mode:'automatico',cpf_cnpj:$('planCpf').value});
+  await loadAll();render();scrollTo(0,0)}catch(e){msg(e.message)}
+}
+boot();
+</script></body></html>
