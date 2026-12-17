@@ -185,6 +185,8 @@ Deno.serve(async (req) => {
       const amount = seller.role === 'master'
         ? Number(seller.sale_prices?.[kind] ?? seller.app_prices?.[kind] ?? BASE_PRICES[kind])
         : cost
+      // Idempotência: gerar de novo cancela cobrança pendente anterior do mesmo comprador.
+      await admin.from('iptv_sales').update({ status: 'cancelado', note: 'Substituída por nova cobrança.' }).eq('buyer_id', user.id).eq('kind', 'app_proprio').eq('status', 'pendente')
       const { data: sale, error: sErr } = await admin.from('iptv_sales').insert({
         seller_id: seller.user_id, buyer_id: user.id, buyer_email: user.email,
         kind: 'app_proprio', app_kind: kind, app_slug: body.app_slug || null, app_name: String(body.app_name || '').trim() || null, app_color: String(body.app_color || '').trim() || null, app_logo_url: String(body.app_logo_url || '').trim() || null,
