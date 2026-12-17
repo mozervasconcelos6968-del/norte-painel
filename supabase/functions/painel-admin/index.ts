@@ -18,6 +18,16 @@ Deno.serve(async (req) => {
   const myRole = isOwner ? 'dono' : (me?.role || 'sem_acesso')
   if (!me && !isOwner) return json({ error: 'sem_acesso', message: 'Conta sem acesso ao painel.' })
 
+
+  async function sendWhats(number: string, text: string) {
+    const base = Deno.env.get('SILLYDEV_URL') || '', tok = Deno.env.get('SILLYDEV_TOKEN') || ''
+    if (!base || !tok || !number) return false
+    try {
+      const r = await fetch(base.replace(/\/$/, '') + '/send', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + tok }, body: JSON.stringify({ user_id: 'owner', number, text }) })
+      return r.ok
+    } catch { return false }
+  }
+  const DEFAULT_RENEWAL = 'Olá {nome}! Seu acesso ao Norte Painel foi renovado por mais 1 mês. Nova validade: {validade}. Obrigado pela confiança!'
   try {
     if (body.action === 'create_account') {
       const role = String(body.role || 'revenda')
@@ -93,6 +103,44 @@ Deno.serve(async (req) => {
       const { error } = await admin.from('iptv_resellers').update({ [col]: date }).eq('user_id', targetId)
       if (error) return json({ error: 'falhou', message: 'Não consegui concluir agora. Tente de novo em instantes.' })
       return json({ ok: true, message: 'Validade atualizada para ' + date.split('-').reverse().join('/') + '.' })
+    }
+
+    if (body.action === 'renew_1m' || body.action === 'set_role' || body.action === 'set_renewal_msg') {
+      if (body.action === 'set_renewal_msg') {
+        if (!isOwner && myRole !== 'master') return json({ error: 'sem_permissao', message: 'Só dono ou Master edita a mensagem.' })
+        const { error } = await admin.from('iptv_resellers').update({ renewal_msg: String(body.message || '').trim() || null }).eq('user_id', user.id)
+        if (error) return json({ error: 'falhou', message: 'Não consegui salvar a mensagem.' })
+        return json({ ok: true, message: 'Mensagem de renovação salva.' })
+      }
+      const targetId = String(body.user_id || '')
+      const { data: target } = await admin.from('iptv_resellers').select('*').eq('user_id', targetId).maybeSingle()
+      if (!target || target.role === 'dono') return json({ error: 'sem_permissao', message: 'Conta não pode ser alterada.' })
+      if (body.action === 'set_role') {
+        if (!isOwner) return json({ error: 'sem_permissao', message: 'Só o dono transforma revenda em Master.' })
+        const role = body.role === 'master' ? 'master' : 'revenda'
+        const patch: Record<string, any> = { role }
+        if (role === 'master') {
+          patch.parent_id = null
+          patch.master_plan = target.master_plan || 'master_100'
+          if (!target.master_plan_expires) { const d = new Date(); d.setMonth(d.getMonth() + 1); patch.master_plan_expires = d.toISOString().slice(0, 10) }
+        }
+        const { error } = await admin.from('iptv_resellers').update(patch).eq('user_id', targetId)
+        if (error) return json({ error: 'falhou', message: 'Não consegui concluir agora.' })
+        return json({ ok: true, role, message: role === 'master' ? 'Agora é Master. Clientes, DNS e aplicativos foram mantidos.' : 'Voltou a ser revenda. Clientes, DNS e aplicativos foram mantidos.' })
+      }
+      if (!isOwner && target.parent_id !== user.id) return json({ error: 'sem_permissao', message: 'Você só gerencia as suas revendas.' })
+      const col = target.role === 'master' ? 'master_plan_expires' : 'access_expires'
+      const today = new Date().toISOString().slice(0, 10)
+      const base = target[col] && target[col] >= today ? new Date(target[col] + 'T12:00:00Z') : new Date()
+      base.setMonth(base.getMonth() + 1)
+      const nova = base.toISOString().slice(0, 10)
+      const { error } = await admin.from('iptv_resellers').update({ [col]: nova, blocked: false }).eq('user_id', targetId)
+      if (error) return json({ error: 'falhou', message: 'Não consegui renovar agora.' })
+      const { data: sender } = await admin.from('iptv_resellers').select('renewal_msg').eq('user_id', user.id).maybeSingle()
+      const tpl = sender?.renewal_msg || DEFAULT_RENEWAL
+      const text = tpl.replaceAll('{nome}', target.name || '').replaceAll('{validade}', nova.split('-').reverse().join('/'))
+      const sent = target.whatsapp ? await sendWhats(String(target.whatsapp), text) : false
+      return json({ ok: true, expires: nova, message: 'Renovado por 1 mês. Nova validade: ' + nova.split('-').reverse().join('/') + '.' + (sent ? ' Mensagem enviada no WhatsApp ✅' : '') })
     }
     if (body.action === 'owner_settings') {
       if (!isOwner) return json({ error: 'sem_permissao', message: 'Só o dono edita valores.' })

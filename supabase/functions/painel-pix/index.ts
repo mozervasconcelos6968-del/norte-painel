@@ -117,6 +117,18 @@ Deno.serve(async (req) => {
       await admin.from('iptv_sales').update({ status: 'pago', paid_at: now }).eq('id', sale.id)
     }
     const { data } = await admin.from('iptv_sales').select('*').eq('id', sale.id).maybeSingle()
+
+    if (data && ['revenda_access','master_plan'].includes(data.kind) && data.buyer_id) {
+      const { data: buyer } = await admin.from('iptv_resellers').select('name,whatsapp,access_expires,master_plan_expires').eq('user_id', data.buyer_id).maybeSingle()
+      const { data: seller } = data.seller_id ? await admin.from('iptv_resellers').select('renewal_msg').eq('user_id', data.seller_id).maybeSingle() : { data: null }
+      const exp = data.kind === 'master_plan' ? buyer?.master_plan_expires : buyer?.access_expires
+      if (buyer?.whatsapp && exp) {
+        const tpl = seller?.renewal_msg || 'Olá {nome}! Seu acesso ao Norte Painel foi renovado por mais 1 mês. Nova validade: {validade}. Obrigado pela confiança!'
+        const text = tpl.replaceAll('{nome}', buyer.name || '').replaceAll('{validade}', String(exp).split('-').reverse().join('/'))
+        const base = Deno.env.get('SILLYDEV_URL') || '', tok = Deno.env.get('SILLYDEV_TOKEN') || ''
+        if (base && tok) { try { await fetch(base.replace(/\/$/, '') + '/send', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + tok }, body: JSON.stringify({ user_id: 'owner', number: String(buyer.whatsapp), text }) }) } catch {} }
+      }
+    }
     if (data?.kind === 'app_proprio') await notifyOwnerApp(data)
     return data
   }
