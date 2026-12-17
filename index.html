@@ -33,6 +33,11 @@ h2{font-size:20px;margin:14px 0 4px}h3{font-size:16px;margin:8px 0}
 .qr{width:220px;max-width:80vw;display:block;margin:10px auto;background:#fff;padding:8px;border-radius:12px}
 textarea{width:100%;background:#02090f;border:1px solid var(--line);color:#fff;border-radius:12px;padding:10px;font-size:13px}
 .hidden{display:none}
+.appchips{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}
+.appchip{display:flex;align-items:center;gap:8px;border:1px solid var(--line);background:#02090f;color:var(--mut);border-radius:999px;padding:7px 12px 7px 7px;font-size:13px;width:auto;margin:0}
+.appchip.on{border-color:var(--neon);color:#00131c;background:var(--neon);font-weight:800}
+.appchip .ic{width:28px;height:28px;border-radius:8px;background:#0e2a3d;color:var(--neon);display:flex;align-items:center;justify-content:center;font-weight:900;font-size:11px}
+.appchip.on .ic{background:#00131c}
 </style></head><body>
 <div id="msg"></div>
 <div class="wrap" id="app"></div>
@@ -40,7 +45,7 @@ textarea{width:100%;background:#02090f;border:1px solid var(--line);color:#fff;b
 const SB_URL='https://pqmozmtdzljyqgupyevn.supabase.co';
 const SB_ANON='eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InBxbW96bXRkemxqeXFndXB5ZXZuIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY4NzgwMTUsImV4cCI6MjExMjQ1NDAxNX0.IwYG8i7w2eRERr46HL2ReGPhqKA_zhCu6iwIH-0ZqsQ';
 const sb=supabase.createClient(SB_URL,SB_ANON);
-let me=null,catalog=[],plans=[],people=[],clients=[],dnsList=[],myApps=[],sales=[],tab='inicio',utab='clientes',pixBox=null;
+let me=null,catalog=[],plans=[],people=[],clients=[],dnsList=[],myApps=[],sales=[],tab='inicio',utab='clientes',pixBox=null,selApps=[],editAppsId=null,editApps=[];
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const money=v=>'R$ '+Number(v||0).toFixed(2).replace('.',',');
@@ -81,6 +86,12 @@ async function loadAll(){
   catalog=c.data||[];plans=p.data||[];people=pe.data||[];clients=cl.data||[];dnsList=dn.data||[];myApps=(ap.data||[]).filter(a=>a.owner_id===me.user_id);sales=sa.data||[];
   const fresh=people.find(x=>x.user_id===me.user_id);if(fresh)me=fresh;
 }
+const platName=k=>({android:'Android / TV Box',windows:'Windows',samsung:'Samsung',lg:'LG',roku:'Roku'}[k]||k);
+const appNames=slugs=>(!slugs||!slugs.length)?'Todos os aplicativos':slugs.map(x=>{const c=catalog.find(y=>y.slug===x);return c?c.name+' ('+platName(c.platform)+')':x}).join(', ');
+function appPicker(list,fnName){return `<div class="appchips">${catalog.map(c=>`<button type="button" class="appchip ${list.includes(c.slug)?'on':''}" onclick="${fnName}('${c.slug}')"><span class="ic">${esc(c.name.slice(0,2).toUpperCase())}</span>${esc(c.name)} · ${platName(c.platform)}${list.includes(c.slug)?' ✓':''}</button>`).join('')}</div>`}
+let formCache={};function cacheForm(){['cName','cDns','cLogin','cPass','cValue'].forEach(id=>{if($(id))formCache[id]=$(id).value})}
+function toggleSelApp(slug){cacheForm();selApps=selApps.includes(slug)?selApps.filter(x=>x!==slug):[...selApps,slug];render()}
+function toggleEditApp(slug){editApps=editApps.includes(slug)?editApps.filter(x=>x!==slug):[...editApps,slug];render()}
 function roleName(r){return {dono:'Dono',master:'Master',revenda:'Revenda'}[r]||r}
 function nav(){
   const items=[['inicio','Início'],['usuarios','Usuários'],['apps','Apps'],['menu','Menu']];
@@ -157,25 +168,32 @@ function usersView(){
 }
 function clientsView(){
   let h=`<div class="card"><h3>Novo cliente final</h3>
-  <input id="cName" placeholder="Nome do cliente">
-  <select id="cDns"><option value="">Selecione a DNS cadastrada</option>${dnsList.map(d=>`<option value="${d.id}">${esc(d.label)} — ${esc(d.dns)}</option>`).join('')}</select>
-  <input id="cLogin" placeholder="Login do cliente"><input id="cPass" placeholder="Senha do cliente">
-  <input id="cValue" placeholder="Valor (opcional)" inputmode="decimal">
+  <input id="cName" placeholder="Nome do cliente" value="${esc(formCache.cName||'')}">
+  <select id="cDns"><option value="">Selecione a DNS cadastrada</option>${dnsList.map(d=>`<option value="${d.id}" ${formCache.cDns===d.id?'selected':''}>${esc(d.label)} — ${esc(d.dns)}</option>`).join('')}</select>
+  <input id="cLogin" placeholder="Login do cliente" value="${esc(formCache.cLogin||'')}"><input id="cPass" placeholder="Senha do cliente" value="${esc(formCache.cPass||'')}">
+  <h3>Aplicativo que o cliente vai usar</h3>
+  <p class="mut">Selecione um ou mais. Sem selecionar nenhum, o cliente entra em todos. Com seleção, o login só entra nos aplicativos selecionados.</p>
+  ${appPicker(selApps,'toggleSelApp')}
+  <input id="cValue" placeholder="Valor (opcional)" inputmode="decimal" value="${esc(formCache.cValue||'')}">
   <p class="mut">Vencimento automático: 1 ano após o cadastro.</p>
   <button onclick="createClient()">Cadastrar cliente</button></div>`;
   h+=`<div class="card"><h3>Meus clientes (${clients.length})</h3>`+ (clients.map(c=>{
     const venc=c.expires_at&&new Date(c.expires_at)<new Date();
     return `<div class="row"><div><b>${esc(c.name||c.login)}</b> <span class="tag ${c.blocked||venc?'bad':'ok'}">${c.blocked?'Bloqueado':venc?'Vencido':'Ativo'}</span>
     <div class="mut">login ${esc(c.login)} · vence ${dt(c.expires_at)}</div>
+    <div class="mut">Aplicativos: ${esc(appNames(c.app_slugs))}</div>
+    ${editAppsId===c.id?`<h3>Aplicativo que o cliente vai usar</h3><p class="mut">Sem selecionar nenhum, entra em todos. Com seleção, só entra nos selecionados.</p>${appPicker(editApps,'toggleEditApp')}<button class="small" onclick="saveClientApps('${c.id}')">Salvar aplicativos</button><button class="small ghost" onclick="editAppsId=null;render()">Cancelar</button>`:''}
+    <button class="small ghost" onclick="editAppsId=editAppsId==='${c.id}'?null:'${c.id}';editApps=${JSON.stringify(c.app_slugs||[])};render()">Aplicativos</button>
     <button class="small ghost" onclick="toggleClient('${c.id}',${!c.blocked})">${c.blocked?'Desbloquear':'Bloquear'}</button>
     <button class="small danger" onclick="delClient('${c.id}')">Deletar</button></div></div>`}).join('')||'<p class="mut">Nenhum cliente ainda.</p>')+'</div>';
   return h;
 }
 async function createClient(){
   const login=$('cLogin').value.trim();if(!login)return msg('Coloca o login do cliente.');
-  const {error}=await sb.from('iptv_clients').insert({reseller_id:me.user_id,name:$('cName').value.trim()||login,login,senha:$('cPass').value,dns_id:$('cDns').value||null,value:parseFloat(($('cValue').value||'').replace(',','.'))||null});
-  if(error)return msg(error.message);msg('Cliente cadastrado ✅ vence em 1 ano');await loadAll();render();
+  const {error}=await sb.from('iptv_clients').insert({reseller_id:me.user_id,name:$('cName').value.trim()||login,login,senha:$('cPass').value,dns_id:$('cDns').value||null,value:parseFloat(($('cValue').value||'').replace(',','.'))||null,app_slugs:selApps.length?selApps:null});
+  if(error)return msg('Não cadastrou. Confira os dados e tente de novo.');selApps=[];formCache={};msg('Cliente cadastrado ✅ vence em 1 ano');await loadAll();render();
 }
+async function saveClientApps(id){const {error}=await sb.from('iptv_clients').update({app_slugs:editApps.length?editApps:null}).eq('id',id);if(error)return msg('Não salvou. Tente de novo.');editAppsId=null;msg('Aplicativos do cliente salvos ✅');await loadAll();render()}
 async function toggleClient(id,blocked){const {error}=await sb.from('iptv_clients').update({blocked}).eq('id',id);if(error)return msg(error.message);await loadAll();render()}
 async function delClient(id){if(!confirm('Deletar este cliente?'))return;const {error}=await sb.from('iptv_clients').delete().eq('id',id);if(error)return msg(error.message);await loadAll();render()}
 function dnsView(){
