@@ -218,13 +218,13 @@ function appsView(){
   let h='<h2>Aplicativos por plataforma</h2>';
   for(const [k,n] of plats){
     const items=catalog.filter(c=>c.platform===k);if(!items.length)continue;
-    h+=`<div class="card"><h3>${n}</h3>`+items.map(c=>`<div class="row"><b>${esc(c.name)}</b><span class="tag ${c.status==='em_breve'?'warn':'ok'}">${c.status==='em_breve'?'Em breve':'Disponível'}</span></div>`).join('')+'</div>';
+    h+=`<div class="card"><h3>${n}</h3>`+items.map(c=>`<div class="row"><div><b>${esc(c.name)}</b>${c.sale_mode==='painel'?'<div class="mut">Sem venda separada · mensal já incluso no plano do painel · anual R$ 15,00 · teste grátis de 3 horas só do aplicativo, sem lista de reprodução.<br><b>Não tem lista de reprodução? Contate seu revendedor</b></div>':''}</div><span class="tag ${c.status==='em_breve'?'warn':'ok'}">${c.sale_mode==='painel'?'No painel':(c.status==='em_breve'?'Em breve':'Disponível')}</span></div>`).join('')+'</div>';
   }
   const kinds=[['painel_banner','Painel + banner'],['painel','Painel sem banner'],['universal_banner','Universal + banner'],['universal','Universal sem banner']];
   h+=`<div class="card"><h3>Meu aplicativo próprio (pago uma vez)</h3>
   <p class="mut">${me.parent_id?'Pix direto do Master, acerto manual com a Norte Coders.':'Pix normal sem taxa ou automático.'}</p>
   <select id="buyKind">${kinds.map(([k,n])=>`<option value="${k}">${n}</option>`).join('')}</select>
-  <select id="buyModel"><option value="">Modelo (opcional)</option>${catalog.filter(c=>c.status!=='em_breve').map(c=>`<option value="${c.slug}">${esc(c.name)} (${c.platform})</option>`).join('')}</select>
+  <select id="buyModel"><option value="">Modelo (opcional)</option>${catalog.filter(c=>c.status!=='em_breve'&&c.sale_mode!=='painel').map(c=>`<option value="${c.slug}">${esc(c.name)} (${c.platform})</option>`).join('')}</select>
   <input id="buyCpf" placeholder="CPF ou CNPJ (Pix automático)" inputmode="numeric">
   <button onclick="buyApp('manual')">Comprar no Pix normal</button>
   <button class="ghost" onclick="buyApp('automatico')">Comprar no Pix automático</button></div>`;
