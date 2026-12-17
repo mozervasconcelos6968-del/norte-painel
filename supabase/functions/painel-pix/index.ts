@@ -335,6 +335,21 @@ Deno.serve(async (req) => {
       return json({ ok: true, status: 'acertado', message: 'Acerto marcado e aplicativo liberado.' })
     }
 
+
+    if (body.action === 'cancel_sale' || body.action === 'delete_sale') {
+      const { data: sale } = await admin.from('iptv_sales').select('*').eq('id', String(body.sale_id || '')).maybeSingle()
+      if (!sale) return json({ error: 'nao_encontrada', message: 'Venda não encontrada.' })
+      if (!isOwner && sale.seller_id !== user.id && sale.buyer_id !== user.id) return json({ error: 'sem_permissao', message: 'Sem permissão.' })
+      if (body.action === 'cancel_sale') {
+        if (sale.status !== 'pendente') return json({ error: 'nao_pendente', message: 'Só venda pendente pode cancelar.' })
+        await admin.from('iptv_sales').update({ status: 'cancelado' }).eq('id', sale.id)
+        return json({ ok: true, status: 'cancelado', message: 'Venda cancelada.' })
+      }
+      if (sale.status !== 'cancelado') return json({ error: 'nao_cancelada', message: 'Cancele a venda antes de excluir.' })
+      await admin.from('iptv_sales').delete().eq('id', sale.id)
+      return json({ ok: true, deleted: true, message: 'Venda excluída.' })
+    }
+
     return json({ error: 'acao_desconhecida', message: 'Ação desconhecida.' })
   } catch (e) {
     return json({ error: 'falha', message: String((e as Error).message || e) })
