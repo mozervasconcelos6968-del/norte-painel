@@ -100,9 +100,9 @@ async function loadAll(){
   catalog=c.data||[];plans=p.data||[];people=pe.data||[];clients=cl.data||[];dnsList=dn.data||[];myApps=(ap.data||[]).filter(a=>a.owner_id===me.user_id);sales=sa.data||[];
   const fresh=people.find(x=>x.user_id===me.user_id);if(fresh)me=fresh;
 }
-const platName=k=>({android:'Android / TV Box',windows:'Windows',samsung:'Samsung',lg:'LG',roku:'Roku'}[k]||k);
+const platName=k=>({android:'Android / TV Box',windows:'Windows',samsung:'Samsung',lg:'LG',roku:'Roku',web:'iPhone / Android (web)'}[k]||k);
 const appNames=slugs=>(!slugs||!slugs.length)?'Todos os aplicativos':slugs.map(x=>{const c=catalog.find(y=>y.slug===x);return c?c.name+' ('+platName(c.platform)+')':x}).join(', ');
-function appPicker(list,fnName){const plats=[['android','Android / TV Box'],['windows','Windows'],['samsung','Samsung'],['lg','LG'],['roku','Roku']];let h='';for(const [k,n] of plats){const items=catalog.filter(c=>c.platform===k);if(!items.length)continue;h+=`<div class="plathead">${n} (${items.length})</div>`+items.map(c=>`<button type="button" class="pickrow ${list.includes(c.slug)?'on':''}" onclick="${fnName}('${c.slug}')"><span class="ic">${esc(c.name.slice(0,2).toUpperCase())}</span><span>${esc(c.name)}</span><span class="ck">${list.includes(c.slug)?'✓':'○'}</span></button>`).join('')}const rest=catalog.filter(c=>!plats.some(([k])=>k===c.platform));if(rest.length)h+='<div class="plathead">Outros</div>'+rest.map(c=>`<button type="button" class="pickrow ${list.includes(c.slug)?'on':''}" onclick="${fnName}('${c.slug}')"><span class="ic">${esc(c.name.slice(0,2).toUpperCase())}</span><span>${esc(c.name)} · ${platName(c.platform)}</span><span class="ck">${list.includes(c.slug)?'✓':'○'}</span></button>`).join('');return h||'<p class="mut">Nenhum aplicativo no catálogo ainda.</p>'}
+function appPicker(list,fnName){const plats=[['android','Android / TV Box'],['web','iPhone / Android (web)'],['windows','Windows'],['samsung','Samsung'],['lg','LG'],['roku','Roku']];let h='';for(const [k,n] of plats){const items=catalog.filter(c=>c.platform===k);if(!items.length)continue;h+=`<div class="plathead">${n} (${items.length})</div>`+items.map(c=>`<button type="button" class="pickrow ${list.includes(c.slug)?'on':''}" onclick="${fnName}('${c.slug}')"><span class="ic">${esc(c.name.slice(0,2).toUpperCase())}</span><span>${esc(c.name)}</span><span class="ck">${list.includes(c.slug)?'✓':'○'}</span></button>`).join('')}const rest=catalog.filter(c=>!plats.some(([k])=>k===c.platform));if(rest.length)h+='<div class="plathead">Outros</div>'+rest.map(c=>`<button type="button" class="pickrow ${list.includes(c.slug)?'on':''}" onclick="${fnName}('${c.slug}')"><span class="ic">${esc(c.name.slice(0,2).toUpperCase())}</span><span>${esc(c.name)} · ${platName(c.platform)}</span><span class="ck">${list.includes(c.slug)?'✓':'○'}</span></button>`).join('');return h||'<p class="mut">Nenhum aplicativo no catálogo ainda.</p>'}
 let formCache={};function cacheForm(){['cName','cDns','cLogin','cPass','cValue','cM3u'].forEach(id=>{if($(id))formCache[id]=$(id).value})}
 function cacheEdit(){if(!editClient)return;['eName','eLogin','ePass','eDns','eExp','eM3u'].forEach(id=>{if($(id))editClient[id.slice(1).toLowerCase()]=$(id).value})}
 function openAppsModal(target){cacheForm();cacheEdit();appsDraft=[...(target==='edit'?editApps:selApps)];modal={type:'apps',target};render()}
@@ -273,10 +273,9 @@ function clientsView(){
     <button class="small danger" onclick="delClient('${c.id}')">Deletar</button></div></div>`}).join('')||'<p class="mut">Nenhum cliente ainda.</p>')+'</div>';
   return h;
 }
-const erroCliente=e=>/iptv_clients_login_unique|duplicate key/i.test(String(e?.message||e))?'Esse login já está cadastrado no painel. Se é o mesmo cliente, ele já está na lista — não precisa cadastrar de novo. Para outro cliente, use outro login.':/dns_invalida/i.test(String(e?.message||e))?'Selecione uma DNS cadastrada por você e tente de novo.':'Não cadastrou. Confira os dados e tente de novo.';
+const erroCliente=e=>/dns_invalida/i.test(String(e?.message||e))?'Selecione uma DNS cadastrada por você e tente de novo.':'Não cadastrou. Confira os dados e tente de novo.';
 async function createClient(){
   const login=$('cLogin').value.trim();if(!login)return msg('Coloca o login do cliente.');
-  if(clients.some(c=>String(c.login||'').trim().toLowerCase()===login.toLowerCase()))return msg('Esse login já está cadastrado no painel. Se é o mesmo cliente, ele já está na lista abaixo — não precisa cadastrar de novo. Para outro cliente, use outro login.');
   const {error}=await sb.from('iptv_clients').insert({reseller_id:me.user_id,name:$('cName').value.trim()||login,login,senha:$('cPass').value,dns_id:$('cDns').value||null,value:parseFloat(($('cValue').value||'').replace(',','.'))||null,app_slugs:selApps.length?selApps:null});
   if(error)return msg(erroCliente(error));selApps=[];formCache={};msg('Cliente cadastrado ✅ vence em 1 ano');await loadAll();render();
 }
@@ -318,7 +317,7 @@ async function personAction(action,id,blocked){
   try{const r=await fn('painel-admin',{action,user_id:id,blocked});msg(r.message);await loadAll();render()}catch(e){msg(e.message)}
 }
 function appsView(){
-  const plats=[['android','Android / TV Box'],['windows','Windows'],['samsung','Samsung'],['lg','LG'],['roku','Roku']];
+  const plats=[['android','Android / TV Box'],['web','iPhone / Android (web)'],['windows','Windows'],['samsung','Samsung'],['lg','LG'],['roku','Roku']];
   let h='<h2>Aplicativos por plataforma</h2>';
   for(const [k,n] of plats){
     const items=catalog.filter(c=>c.platform===k);if(!items.length)continue;
