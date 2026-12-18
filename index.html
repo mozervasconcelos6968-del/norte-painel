@@ -174,7 +174,7 @@ async function saveClientEdit(){
   cacheEdit();const e=editClient;
   if(!e.login.trim())return msg('Coloca o login do cliente.');
   const {error}=await sb.from('iptv_clients').update({name:e.name.trim()||e.login.trim(),login:e.login.trim(),senha:e.pass,dns_id:e.dns||null,expires_at:e.exp?new Date(e.exp+'T23:59:59').toISOString():null,app_slugs:editApps.length?editApps:null}).eq('id',e.id);
-  if(error)return msg('Não salvou. Confira os dados e tente de novo.');
+  if(error)return msg(erroCliente(error).replace('Não cadastrou','Não salvou'));
   modal=null;editClient=null;msg('Cliente editado ✅');await loadAll();render();
 }
 function roleName(r){return {dono:'Dono',master:'Master',revenda:'Revenda'}[r]||r}
@@ -273,10 +273,12 @@ function clientsView(){
     <button class="small danger" onclick="delClient('${c.id}')">Deletar</button></div></div>`}).join('')||'<p class="mut">Nenhum cliente ainda.</p>')+'</div>';
   return h;
 }
+const erroCliente=e=>/iptv_clients_login_unique|duplicate key/i.test(String(e?.message||e))?'Esse login já está cadastrado no painel. Se é o mesmo cliente, ele já está na lista — não precisa cadastrar de novo. Para outro cliente, use outro login.':/dns_invalida/i.test(String(e?.message||e))?'Selecione uma DNS cadastrada por você e tente de novo.':'Não cadastrou. Confira os dados e tente de novo.';
 async function createClient(){
   const login=$('cLogin').value.trim();if(!login)return msg('Coloca o login do cliente.');
+  if(clients.some(c=>String(c.login||'').trim().toLowerCase()===login.toLowerCase()))return msg('Esse login já está cadastrado no painel. Se é o mesmo cliente, ele já está na lista abaixo — não precisa cadastrar de novo. Para outro cliente, use outro login.');
   const {error}=await sb.from('iptv_clients').insert({reseller_id:me.user_id,name:$('cName').value.trim()||login,login,senha:$('cPass').value,dns_id:$('cDns').value||null,value:parseFloat(($('cValue').value||'').replace(',','.'))||null,app_slugs:selApps.length?selApps:null});
-  if(error)return msg('Não cadastrou. Confira os dados e tente de novo.');selApps=[];formCache={};msg('Cliente cadastrado ✅ vence em 1 ano');await loadAll();render();
+  if(error)return msg(erroCliente(error));selApps=[];formCache={};msg('Cliente cadastrado ✅ vence em 1 ano');await loadAll();render();
 }
 async function toggleClient(id,blocked){const {error}=await sb.from('iptv_clients').update({blocked}).eq('id',id);if(error)return msg(error.message);await loadAll();render()}
 async function delClient(id){if(!confirm('Deletar este cliente?'))return;const {error}=await sb.from('iptv_clients').delete().eq('id',id);if(error)return msg(error.message);await loadAll();render()}
