@@ -38,6 +38,12 @@ textarea{width:100%;background:#02090f;border:1px solid var(--line);color:#fff;b
 .appchip.on{border-color:var(--neon);color:#00131c;background:var(--neon);font-weight:800}
 .appchip .ic{width:28px;height:28px;border-radius:8px;background:#0e2a3d;color:var(--neon);display:flex;align-items:center;justify-content:center;font-weight:900;font-size:11px}
 .appchip.on .ic{background:#00131c}
+.overlay{position:fixed;inset:0;background:#000a;z-index:50;display:flex;align-items:flex-end;justify-content:center}
+.sheet{background:#04101a;border:1px solid var(--neon);border-radius:20px 20px 0 0;padding:18px;width:100%;max-width:560px;max-height:88dvh;overflow:auto;box-shadow:0 0 24px #00cfff33}
+.appbox{background:#02090f;border:1px solid var(--line);border-radius:12px;padding:12px;margin:6px 0 12px}
+.approw{width:100%;text-align:left;background:transparent;color:#eaf6ff;border:0;border-bottom:1px solid var(--line);border-radius:0;padding:12px 2px;margin:0;font-weight:400}
+.approw .ic{width:44px;height:44px;border-radius:12px;background:#0e2a3d;color:var(--neon);display:inline-flex;align-items:center;justify-content:center;font-weight:900;object-fit:contain;flex:none}
+.selbtn{text-align:left;background:#02090f;color:#eaf6ff;border:1px solid var(--line);font-weight:600}
 </style></head><body>
 <div id="msg"></div>
 <div class="wrap" id="app"></div>
@@ -45,7 +51,7 @@ textarea{width:100%;background:#02090f;border:1px solid var(--line);color:#fff;b
 const SB_URL='https://pqmozmtdzljyqgupyevn.supabase.co';
 const SB_ANON='eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InBxbW96bXRkemxqeXFndXB5ZXZuIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY4NzgwMTUsImV4cCI6MjExMjQ1NDAxNX0.IwYG8i7w2eRERr46HL2ReGPhqKA_zhCu6iwIH-0ZqsQ';
 const sb=supabase.createClient(SB_URL,SB_ANON);
-let me=null,catalog=[],plans=[],people=[],clients=[],dnsList=[],myApps=[],sales=[],tab='inicio',utab='clientes',pixBox=null,selApps=[],editAppsId=null,editApps=[];
+let me=null,catalog=[],plans=[],people=[],clients=[],dnsList=[],myApps=[],sales=[],tab='inicio',utab='clientes',pixBox=null,selApps=[],modal=null,editClient=null,editApps=[],openApp=null;
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const money=v=>'R$ '+Number(v||0).toFixed(2).replace('.',',');
@@ -89,9 +95,79 @@ async function loadAll(){
 const platName=k=>({android:'Android / TV Box',windows:'Windows',samsung:'Samsung',lg:'LG',roku:'Roku'}[k]||k);
 const appNames=slugs=>(!slugs||!slugs.length)?'Todos os aplicativos':slugs.map(x=>{const c=catalog.find(y=>y.slug===x);return c?c.name+' ('+platName(c.platform)+')':x}).join(', ');
 function appPicker(list,fnName){return `<div class="appchips">${catalog.map(c=>`<button type="button" class="appchip ${list.includes(c.slug)?'on':''}" onclick="${fnName}('${c.slug}')"><span class="ic">${esc(c.name.slice(0,2).toUpperCase())}</span>${esc(c.name)} · ${platName(c.platform)}${list.includes(c.slug)?' ✓':''}</button>`).join('')}</div>`}
-let formCache={};function cacheForm(){['cName','cDns','cLogin','cPass','cValue'].forEach(id=>{if($(id))formCache[id]=$(id).value})}
-function toggleSelApp(slug){cacheForm();selApps=selApps.includes(slug)?selApps.filter(x=>x!==slug):[...selApps,slug];render()}
-function toggleEditApp(slug){editApps=editApps.includes(slug)?editApps.filter(x=>x!==slug):[...editApps,slug];render()}
+let formCache={};function cacheForm(){['cName','cDns','cLogin','cPass','cValue','cM3u'].forEach(id=>{if($(id))formCache[id]=$(id).value})}
+function cacheEdit(){if(!editClient)return;['eName','eLogin','ePass','eDns','eExp','eM3u'].forEach(id=>{if($(id))editClient[id.slice(1).toLowerCase()]=$(id).value})}
+function openAppsModal(target){cacheForm();cacheEdit();modal={type:'apps',target};render()}
+function toggleModalApp(slug){const list=modal.target==='edit'?editApps:selApps;const next=list.includes(slug)?list.filter(x=>x!==slug):[...list,slug];if(modal.target==='edit')editApps=next;else selApps=next;render()}
+function parseM3U(raw){
+  const t=String(raw||'').trim();if(!t)return null;
+  let u;try{u=new URL(t)}catch(e){return null}
+  let login=u.searchParams.get('username')||'',pass=u.searchParams.get('password')||'';
+  if(!login||!pass){const m=u.pathname.match(/\/(?:live|movie|series)\/([^\/]+)\/([^\/]+)\//);if(m){login=decodeURIComponent(m[1]);pass=decodeURIComponent(m[2])}}
+  if(!login||!pass)return null;
+  return {dns:u.protocol+'//'+u.host,login,pass};
+}
+const normDns=d=>String(d||'').trim().toLowerCase().replace(/\/+$/,'');
+async function ensureDns(dnsUrl){
+  const found=dnsList.find(d=>normDns(d.dns)===normDns(dnsUrl)||normDns(d.dns)===normDns(dnsUrl.replace(/^https?:\/\//,'')));
+  if(found)return found.id;
+  const label=dnsUrl.replace(/^https?:\/\//,'');
+  const {data,error}=await sb.from('iptv_dns').insert({reseller_id:me.user_id,label,dns:dnsUrl}).select().single();
+  if(error)throw new Error('Não consegui salvar a DNS da lista. Cadastre a DNS em Minhas DNS e tente de novo.');
+  dnsList.push(data);return data.id;
+}
+async function applyM3U(target){
+  const raw=$(target==='edit'?'eM3u':'cM3u').value;
+  const r=parseM3U(raw);
+  if(!r)return msg('Não achei login e senha nesse link. Confira se colou a lista M3U inteira.');
+  try{
+    const dnsId=await ensureDns(r.dns);
+    if(target==='edit'){cacheEdit();Object.assign(editClient,{login:r.login,pass:r.pass,dns:dnsId,m3u:raw})}
+    else{cacheForm();Object.assign(formCache,{cLogin:r.login,cPass:r.pass,cDns:dnsId,cM3u:raw})}
+    msg('Separei da lista: DNS, login e senha preenchidos ✅ Confira antes de salvar.');render();
+  }catch(e){msg(e.message)}
+}
+function modalView(){
+  if(!modal)return '';
+  if(modal.type==='apps'){
+    const list=modal.target==='edit'?editApps:selApps;
+    return `<div class="overlay" onclick="if(event.target===this){modal=null;render()}"><div class="sheet">
+    <h3>Aplicativo que o cliente vai usar</h3>
+    <p class="mut">Marque um ou mais. Sem marcar nenhum, o cliente entra em todos. Com seleção, o login só entra nos selecionados.</p>
+    ${appPicker(list,'toggleModalApp')}
+    <button onclick="modal=null;render()">Confirmar</button>
+    <button class="ghost" onclick="modal=null;render()">Cancelar</button></div></div>`;
+  }
+  if(modal.type==='edit'&&editClient){
+    const e=editClient;
+    return `<div class="overlay" onclick="if(event.target===this){modal=null;editClient=null;render()}"><div class="sheet">
+    <h3>Editar cliente</h3>
+    <input id="eM3u" placeholder="Colar lista M3U (opcional)" value="${esc(e.m3u||'')}">
+    <button class="ghost" onclick="applyM3U('edit')">Separar DNS, login e senha da lista</button>
+    <input id="eName" placeholder="Nome do cliente" value="${esc(e.name||'')}">
+    <select id="eDns"><option value="">Selecione a DNS cadastrada</option>${dnsList.map(d=>`<option value="${d.id}" ${e.dns===d.id?'selected':''}>${esc(d.label)} — ${esc(d.dns)}</option>`).join('')}</select>
+    <input id="eLogin" placeholder="Login do cliente" value="${esc(e.login||'')}">
+    <input id="ePass" placeholder="Senha do cliente" value="${esc(e.pass||'')}">
+    <label class="mut">Vencimento</label><input id="eExp" type="date" value="${esc(e.exp||'')}">
+    <button class="selbtn" onclick="openAppsModal('edit')">Aplicativo que o cliente vai usar: <b>${esc(appNames(editApps))}</b> ›</button>
+    <button onclick="saveClientEdit()">Salvar</button>
+    <button class="ghost" onclick="modal=null;editClient=null;render()">Cancelar</button></div></div>`;
+  }
+  return '';
+}
+function openEditClient(id){
+  const c=clients.find(x=>x.id===id);if(!c)return;
+  editApps=[...(c.app_slugs||[])];
+  editClient={id:c.id,name:c.name||'',login:c.login||'',pass:c.senha||'',dns:c.dns_id||'',exp:c.expires_at?String(c.expires_at).slice(0,10):'',m3u:''};
+  modal={type:'edit'};render();
+}
+async function saveClientEdit(){
+  cacheEdit();const e=editClient;
+  if(!e.login.trim())return msg('Coloca o login do cliente.');
+  const {error}=await sb.from('iptv_clients').update({name:e.name.trim()||e.login.trim(),login:e.login.trim(),senha:e.pass,dns_id:e.dns||null,expires_at:e.exp?new Date(e.exp+'T23:59:59').toISOString():null,app_slugs:editApps.length?editApps:null}).eq('id',e.id);
+  if(error)return msg('Não salvou. Confira os dados e tente de novo.');
+  modal=null;editClient=null;msg('Cliente editado ✅');await loadAll();render();
+}
 function roleName(r){return {dono:'Dono',master:'Master',revenda:'Revenda'}[r]||r}
 function nav(){
   const items=[['inicio','Início'],['usuarios','Usuários'],['apps','Apps'],['menu','Menu']];
@@ -102,7 +178,7 @@ function render(){
   let h=`<div class="logo">NORTE <b>PAINEL</b></div><p class="sub">${esc(me.name||me.email)} · ${roleName(me.role)}${me.role==='master'&&me.master_plan_expires?' · plano até '+dt(me.master_plan_expires):''}</p>`;
   if(pixBox)h+=pixView();
   h+= tab==='inicio'?homeView():tab==='usuarios'?usersView():tab==='apps'?appsView():menuView();
-  h+=nav();$('app').innerHTML=h;
+  h+=nav()+modalView();$('app').innerHTML=h;
 }
 function pixView(){
   const p=pixBox;
@@ -170,10 +246,11 @@ function clientsView(){
   let h=`<div class="card"><h3>Novo cliente final</h3>
   <input id="cName" placeholder="Nome do cliente" value="${esc(formCache.cName||'')}">
   <select id="cDns"><option value="">Selecione a DNS cadastrada</option>${dnsList.map(d=>`<option value="${d.id}" ${formCache.cDns===d.id?'selected':''}>${esc(d.label)} — ${esc(d.dns)}</option>`).join('')}</select>
+  <input id="cM3u" placeholder="Colar lista M3U (opcional)" value="${esc(formCache.cM3u||'')}">
+  <button class="ghost" onclick="applyM3U('new')">Separar DNS, login e senha da lista</button>
   <input id="cLogin" placeholder="Login do cliente" value="${esc(formCache.cLogin||'')}"><input id="cPass" placeholder="Senha do cliente" value="${esc(formCache.cPass||'')}">
-  <h3>Aplicativo que o cliente vai usar</h3>
-  <p class="mut">Selecione um ou mais. Sem selecionar nenhum, o cliente entra em todos. Com seleção, o login só entra nos aplicativos selecionados.</p>
-  ${appPicker(selApps,'toggleSelApp')}
+  <button class="selbtn" onclick="openAppsModal('new')">Aplicativo que o cliente vai usar: <b>${esc(appNames(selApps))}</b> ›</button>
+  <p class="mut">Toque para escolher. Sem selecionar nenhum, o cliente entra em todos.</p>
   <input id="cValue" placeholder="Valor (opcional)" inputmode="decimal" value="${esc(formCache.cValue||'')}">
   <p class="mut">Vencimento automático: 1 ano após o cadastro.</p>
   <button onclick="createClient()">Cadastrar cliente</button></div>`;
@@ -182,8 +259,7 @@ function clientsView(){
     return `<div class="row"><div><b>${esc(c.name||c.login)}</b> <span class="tag ${c.blocked||venc?'bad':'ok'}">${c.blocked?'Bloqueado':venc?'Vencido':'Ativo'}</span>
     <div class="mut">login ${esc(c.login)} · vence ${dt(c.expires_at)}</div>
     <div class="mut">Aplicativos: ${esc(appNames(c.app_slugs))}</div>
-    ${editAppsId===c.id?`<h3>Aplicativo que o cliente vai usar</h3><p class="mut">Sem selecionar nenhum, entra em todos. Com seleção, só entra nos selecionados.</p>${appPicker(editApps,'toggleEditApp')}<button class="small" onclick="saveClientApps('${c.id}')">Salvar aplicativos</button><button class="small ghost" onclick="editAppsId=null;render()">Cancelar</button>`:''}
-    <button class="small ghost" onclick="editAppsId=editAppsId==='${c.id}'?null:'${c.id}';editApps=${JSON.stringify(c.app_slugs||[])};render()">Aplicativos</button>
+    <button class="small" onclick="openEditClient('${c.id}')">Editar cliente</button>
     <button class="small ghost" onclick="toggleClient('${c.id}',${!c.blocked})">${c.blocked?'Desbloquear':'Bloquear'}</button>
     <button class="small danger" onclick="delClient('${c.id}')">Deletar</button></div></div>`}).join('')||'<p class="mut">Nenhum cliente ainda.</p>')+'</div>';
   return h;
@@ -193,7 +269,6 @@ async function createClient(){
   const {error}=await sb.from('iptv_clients').insert({reseller_id:me.user_id,name:$('cName').value.trim()||login,login,senha:$('cPass').value,dns_id:$('cDns').value||null,value:parseFloat(($('cValue').value||'').replace(',','.'))||null,app_slugs:selApps.length?selApps:null});
   if(error)return msg('Não cadastrou. Confira os dados e tente de novo.');selApps=[];formCache={};msg('Cliente cadastrado ✅ vence em 1 ano');await loadAll();render();
 }
-async function saveClientApps(id){const {error}=await sb.from('iptv_clients').update({app_slugs:editApps.length?editApps:null}).eq('id',id);if(error)return msg('Não salvou. Tente de novo.');editAppsId=null;msg('Aplicativos do cliente salvos ✅');await loadAll();render()}
 async function toggleClient(id,blocked){const {error}=await sb.from('iptv_clients').update({blocked}).eq('id',id);if(error)return msg(error.message);await loadAll();render()}
 async function delClient(id){if(!confirm('Deletar este cliente?'))return;const {error}=await sb.from('iptv_clients').delete().eq('id',id);if(error)return msg(error.message);await loadAll();render()}
 function dnsView(){
@@ -236,7 +311,16 @@ function appsView(){
   let h='<h2>Aplicativos por plataforma</h2>';
   for(const [k,n] of plats){
     const items=catalog.filter(c=>c.platform===k);if(!items.length)continue;
-    h+=`<div class="card"><h3>${n}</h3>`+items.map(c=>`<div class="row"><div><b>${esc(c.name)}</b>${c.sale_mode==='painel'?'<div class="mut">Sem venda separada · mensal já incluso no plano do painel · anual R$ 15,00 · teste grátis de 3 horas só do aplicativo, sem lista de reprodução.<br><b>Não tem lista de reprodução? Contate seu revendedor</b></div>':''}</div><span class="tag ${c.status==='em_breve'?'warn':'ok'}">${c.sale_mode==='painel'?'No painel':(c.status==='em_breve'?'Em breve':'Disponível')}</span></div>`).join('')+'</div>';
+    h+=`<div class="card"><h3>${n}</h3>`+items.map(c=>{
+      const key=c.slug+'|'+c.platform,open=openApp===key;
+      return `<button class="approw" onclick="openApp=openApp==='${key}'?null:'${key}';render()"><span style="display:flex;align-items:center;gap:12px"><span class="ic">${esc(c.name.slice(0,2).toUpperCase())}</span><span style="flex:1"><b>${esc(c.name)}</b></span><span class="tag ${c.status==='em_breve'?'warn':'ok'}">${c.sale_mode==='painel'?'No painel':(c.status==='em_breve'?'Em breve':'Disponível')}</span><span>${open?'▾':'›'}</span></span></button>
+      ${open?`<div class="appbox">
+        ${c.sale_mode==='painel'?'<p class="mut">Sem venda separada · mensal já incluso no plano do painel · anual R$ 15,00 · teste grátis de 3 horas só do aplicativo, sem lista de reprodução.<br><b>Não tem lista de reprodução? Contate seu revendedor</b></p>':''}
+        ${c.note?`<p class="mut">${esc(c.note)}</p>`:''}
+        ${c.downloader_code?`<p>Código Downloader: <b>${esc(c.downloader_code)}</b></p><button class="small ghost" onclick="navigator.clipboard.writeText('${esc(c.downloader_code)}');msg('Código copiado')">Copiar código</button>`:''}
+        ${c.download_url?`<p class="mut" style="word-break:break-all">Download: ${esc(c.download_url)}</p><button class="small ghost" onclick="navigator.clipboard.writeText('${esc(c.download_url)}');msg('Link copiado')">Copiar link</button> <a href="${esc(c.download_url)}" target="_blank" rel="noopener"><button class="small">Baixar</button></a>`:''}
+        ${!c.downloader_code&&!c.download_url?'<p class="mut">Download pelo painel do revendedor. Fale com quem te cadastrou.</p>':''}
+      </div>`:''}`}).join('')+'</div>';
   }
   const kinds=[['painel_banner','Painel + banner'],['painel','Painel sem banner'],['universal_banner','Universal + banner'],['universal','Universal sem banner']];
   h+=`<div class="card"><h3>Meu aplicativo próprio (pago uma vez)</h3>
