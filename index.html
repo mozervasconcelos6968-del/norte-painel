@@ -39,7 +39,15 @@ textarea{width:100%;background:#02090f;border:1px solid var(--line);color:#fff;b
 .appchip .ic{width:28px;height:28px;border-radius:8px;background:#0e2a3d;color:var(--neon);display:flex;align-items:center;justify-content:center;font-weight:900;font-size:11px}
 .appchip.on .ic{background:#00131c}
 .overlay{position:fixed;inset:0;background:#000a;z-index:50;display:flex;align-items:flex-end;justify-content:center}
-.sheet{background:#04101a;border:1px solid var(--neon);border-radius:20px 20px 0 0;padding:18px;width:100%;max-width:560px;max-height:88dvh;overflow:auto;box-shadow:0 0 24px #00cfff33}
+.sheet{background:#04101a;border:1px solid var(--neon);border-radius:20px 20px 0 0;padding:18px;width:100%;max-width:560px;max-height:92dvh;overflow:auto;box-shadow:0 0 24px #00cfff33}
+.sheetApps{display:flex;flex-direction:column;height:min(92dvh,760px);overflow:hidden}
+.appscroll{flex:1;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;padding-right:2px;margin:8px 0}
+.sheetfoot{flex:none;border-top:1px solid var(--line);padding-top:6px}
+.plathead{color:var(--neon);font-size:13px;font-weight:900;text-transform:uppercase;letter-spacing:.6px;margin:16px 0 6px}
+.pickrow{display:flex;align-items:center;gap:12px;width:100%;text-align:left;background:#02090f;color:#eaf6ff;border:1px solid var(--line);border-radius:14px;padding:11px 12px;margin:6px 0;font-weight:700}
+.pickrow.on{border-color:var(--neon);background:#06263a}
+.pickrow .ic{width:40px;height:40px;border-radius:11px;background:#0e2a3d;color:var(--neon);display:flex;align-items:center;justify-content:center;font-weight:900;font-size:12px;flex:none}
+.pickrow .ck{margin-left:auto;color:var(--neon);font-size:19px;font-weight:900}
 .appbox{background:#02090f;border:1px solid var(--line);border-radius:12px;padding:12px;margin:6px 0 12px}
 .approw{width:100%;text-align:left;background:transparent;color:#eaf6ff;border:0;border-bottom:1px solid var(--line);border-radius:0;padding:12px 2px;margin:0;font-weight:400}
 .approw .ic{width:44px;height:44px;border-radius:12px;background:#0e2a3d;color:var(--neon);display:inline-flex;align-items:center;justify-content:center;font-weight:900;object-fit:contain;flex:none}
@@ -51,7 +59,7 @@ textarea{width:100%;background:#02090f;border:1px solid var(--line);color:#fff;b
 const SB_URL='https://pqmozmtdzljyqgupyevn.supabase.co';
 const SB_ANON='eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InBxbW96bXRkemxqeXFndXB5ZXZuIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY4NzgwMTUsImV4cCI6MjExMjQ1NDAxNX0.IwYG8i7w2eRERr46HL2ReGPhqKA_zhCu6iwIH-0ZqsQ';
 const sb=supabase.createClient(SB_URL,SB_ANON);
-let me=null,catalog=[],plans=[],people=[],clients=[],dnsList=[],myApps=[],sales=[],tab='inicio',utab='clientes',pixBox=null,selApps=[],modal=null,editClient=null,editApps=[],openApp=null;
+let me=null,catalog=[],plans=[],people=[],clients=[],dnsList=[],myApps=[],sales=[],tab='inicio',utab='clientes',pixBox=null,selApps=[],modal=null,editClient=null,editApps=[],openApp=null,appsDraft=[];
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const money=v=>'R$ '+Number(v||0).toFixed(2).replace('.',',');
@@ -94,11 +102,12 @@ async function loadAll(){
 }
 const platName=k=>({android:'Android / TV Box',windows:'Windows',samsung:'Samsung',lg:'LG',roku:'Roku'}[k]||k);
 const appNames=slugs=>(!slugs||!slugs.length)?'Todos os aplicativos':slugs.map(x=>{const c=catalog.find(y=>y.slug===x);return c?c.name+' ('+platName(c.platform)+')':x}).join(', ');
-function appPicker(list,fnName){return `<div class="appchips">${catalog.map(c=>`<button type="button" class="appchip ${list.includes(c.slug)?'on':''}" onclick="${fnName}('${c.slug}')"><span class="ic">${esc(c.name.slice(0,2).toUpperCase())}</span>${esc(c.name)} · ${platName(c.platform)}${list.includes(c.slug)?' ✓':''}</button>`).join('')}</div>`}
+function appPicker(list,fnName){const plats=[['android','Android / TV Box'],['windows','Windows'],['samsung','Samsung'],['lg','LG'],['roku','Roku']];let h='';for(const [k,n] of plats){const items=catalog.filter(c=>c.platform===k);if(!items.length)continue;h+=`<div class="plathead">${n} (${items.length})</div>`+items.map(c=>`<button type="button" class="pickrow ${list.includes(c.slug)?'on':''}" onclick="${fnName}('${c.slug}')"><span class="ic">${esc(c.name.slice(0,2).toUpperCase())}</span><span>${esc(c.name)}</span><span class="ck">${list.includes(c.slug)?'✓':'○'}</span></button>`).join('')}const rest=catalog.filter(c=>!plats.some(([k])=>k===c.platform));if(rest.length)h+='<div class="plathead">Outros</div>'+rest.map(c=>`<button type="button" class="pickrow ${list.includes(c.slug)?'on':''}" onclick="${fnName}('${c.slug}')"><span class="ic">${esc(c.name.slice(0,2).toUpperCase())}</span><span>${esc(c.name)} · ${platName(c.platform)}</span><span class="ck">${list.includes(c.slug)?'✓':'○'}</span></button>`).join('');return h||'<p class="mut">Nenhum aplicativo no catálogo ainda.</p>'}
 let formCache={};function cacheForm(){['cName','cDns','cLogin','cPass','cValue','cM3u'].forEach(id=>{if($(id))formCache[id]=$(id).value})}
 function cacheEdit(){if(!editClient)return;['eName','eLogin','ePass','eDns','eExp','eM3u'].forEach(id=>{if($(id))editClient[id.slice(1).toLowerCase()]=$(id).value})}
-function openAppsModal(target){cacheForm();cacheEdit();modal={type:'apps',target};render()}
-function toggleModalApp(slug){const list=modal.target==='edit'?editApps:selApps;const next=list.includes(slug)?list.filter(x=>x!==slug):[...list,slug];if(modal.target==='edit')editApps=next;else selApps=next;render()}
+function openAppsModal(target){cacheForm();cacheEdit();appsDraft=[...(target==='edit'?editApps:selApps)];modal={type:'apps',target};render()}
+function toggleModalApp(slug){appsDraft=appsDraft.includes(slug)?appsDraft.filter(x=>x!==slug):[...appsDraft,slug];render()}
+function closeAppsModal(confirmar){if(confirmar){if(modal.target==='edit')editApps=[...appsDraft];else selApps=[...appsDraft]}modal=modal.target==='edit'?{type:'edit'}:null;render()}
 function parseM3U(raw){
   const t=String(raw||'').trim();if(!t)return null;
   let u;try{u=new URL(t)}catch(e){return null}
@@ -130,13 +139,13 @@ async function applyM3U(target){
 function modalView(){
   if(!modal)return '';
   if(modal.type==='apps'){
-    const list=modal.target==='edit'?editApps:selApps;
-    return `<div class="overlay" onclick="if(event.target===this){modal=null;render()}"><div class="sheet">
+    return `<div class="overlay" onclick="if(event.target===this)closeAppsModal(false)"><div class="sheet sheetApps">
     <h3>Aplicativo que o cliente vai usar</h3>
-    <p class="mut">Marque um ou mais. Sem marcar nenhum, o cliente entra em todos. Com seleção, o login só entra nos selecionados.</p>
-    ${appPicker(list,'toggleModalApp')}
-    <button onclick="modal=null;render()">Confirmar</button>
-    <button class="ghost" onclick="modal=null;render()">Cancelar</button></div></div>`;
+    <p class="mut">Marque um ou mais (${catalog.length} aplicativos no total, role a lista até o fim). Sem marcar nenhum, o cliente entra em todos. Com seleção, o login só entra nos selecionados.</p>
+    <div class="appscroll">${appPicker(appsDraft,'toggleModalApp')}</div>
+    <div class="sheetfoot"><p class="mut">Selecionados: <b>${esc(appNames(appsDraft))}</b></p>
+    <button onclick="closeAppsModal(true)">Confirmar</button>
+    <button class="ghost" onclick="closeAppsModal(false)">Cancelar</button></div></div></div>`;
   }
   if(modal.type==='edit'&&editClient){
     const e=editClient;
