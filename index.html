@@ -52,6 +52,10 @@ textarea{width:100%;background:#02090f;border:1px solid var(--line);color:#fff;b
 .approw{width:100%;text-align:left;background:transparent;color:#eaf6ff;border:0;border-bottom:1px solid var(--line);border-radius:0;padding:12px 2px;margin:0;font-weight:400}
 .approw .ic{width:44px;height:44px;border-radius:12px;background:#0e2a3d;color:var(--neon);display:inline-flex;align-items:center;justify-content:center;font-weight:900;object-fit:contain;flex:none}
 .selbtn{text-align:left;background:#02090f;color:#eaf6ff;border:1px solid var(--line);font-weight:600}
+.logobox{border-top:1px solid var(--line);margin-top:12px;padding-top:6px}
+.logoprev{background:#02090f;border:1px solid var(--line);border-radius:12px;min-height:110px;display:flex;align-items:center;justify-content:center;padding:14px;margin:8px 0;text-align:center}
+.logoprev img{max-width:220px;max-height:140px;object-fit:contain}
+button:disabled{opacity:.55}
 </style></head><body>
 <div id="msg"></div>
 <div class="wrap" id="app"></div>
@@ -59,7 +63,7 @@ textarea{width:100%;background:#02090f;border:1px solid var(--line);color:#fff;b
 const SB_URL='https://pqmozmtdzljyqgupyevn.supabase.co';
 const SB_ANON='eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InBxbW96bXRkemxqeXFndXB5ZXZuIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY4NzgwMTUsImV4cCI6MjExMjQ1NDAxNX0.IwYG8i7w2eRERr46HL2ReGPhqKA_zhCu6iwIH-0ZqsQ';
 const sb=supabase.createClient(SB_URL,SB_ANON);
-let me=null,catalog=[],plans=[],people=[],clients=[],dnsList=[],myApps=[],sales=[],tab='inicio',utab='clientes',pixBox=null,selApps=[],modal=null,editClient=null,editApps=[],openApp=null,appsDraft=[];
+let me=null,catalog=[],plans=[],people=[],clients=[],dnsList=[],myApps=[],sales=[],tab='inicio',utab='clientes',pixBox=null,selApps=[],modal=null,editClient=null,editApps=[],openApp=null,appsDraft=[],profileDraft=null;
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const money=v=>'R$ '+Number(v||0).toFixed(2).replace('.',',');
@@ -360,13 +364,20 @@ async function saveApp(id){
 }
 function menuView(){
   const kinds=[['painel_banner','Painel + banner'],['painel','Painel sem banner'],['universal_banner','Universal + banner'],['universal','Universal sem banner']];
+  const pf=profileDraft||me;
   let h=`<div class="card"><h3>Meu perfil</h3>
-  <input id="mName" value="${esc(me.name||'')}" placeholder="Nome">
-  <input id="mApp" value="${esc(me.app_name||'')}" placeholder="Nome do meu aplicativo">
-  <input id="mLogo" value="${esc(me.logo_url||'')}" placeholder="URL da logo">
-  <input id="mWhats" value="${esc(me.whatsapp||'')}" placeholder="WhatsApp">
-  <input id="mPix" value="${esc(me.pix_key||'')}" placeholder="Minha chave Pix">
-  <button onclick="saveProfile()">Salvar perfil</button></div>`;
+  <input id="mName" value="${esc(pf.name||'')}" placeholder="Nome">
+  <input id="mApp" value="${esc(pf.app_name||'')}" placeholder="Nome do meu aplicativo">
+  <input id="mWhats" value="${esc(pf.whatsapp||'')}" placeholder="WhatsApp">
+  <input id="mPix" value="${esc(pf.pix_key||'')}" placeholder="Minha chave Pix">
+  <button onclick="saveProfile()">Salvar perfil</button>
+  <div class="logobox"><h3>Logo do meu aplicativo (Norte Play e Norte Max)</h3>
+  <div class="logoprev">${me.logo_url?`<img src="${esc(me.logo_url)}" alt="Sua logo atual">`:'<p class="mut">Logo padrão Norte Play/Norte Max</p>'}</div>
+  <p class="mut">PNG com fundo transparente fica melhor. A logo aparece para seus clientes no Norte Play e no Norte Max depois que eles entram com o login. Sem logo, aparece a padrão.</p>
+  <input id="mLogoFile" type="file" accept="image/png,image/jpeg" class="hidden" onchange="uploadLogo(this)">
+  <button id="mLogoBtn" class="ghost" onclick="document.getElementById('mLogoFile').click()">${me.logo_url?'Trocar logo':'Enviar logo'}</button>
+  ${me.logo_url?'<button class="danger" onclick="removeLogo()">Remover logo (voltar ao padrão)</button>':''}
+  <p class="mut" id="mLogoStatus">Imagem PNG ou JPG de até 5 MB. A logo salva na hora, não precisa tocar em Salvar perfil.</p></div></div>`;
   if(me.role==='master'){
     h+=`<div class="card"><h3>Área do Master</h3><p class="mut">Pix direto seu, acerto manual com a Norte Coders. Defina seu preço de venda do aplicativo próprio:</p>
     ${kinds.map(([k,n])=>`<label class="mut">${n}</label><input id="sp-${k}" inputmode="decimal" value="${esc(me.sale_prices?.[k]??me.app_prices?.[k]??'')}">`).join('')}
@@ -393,8 +404,61 @@ function menuView(){
   return h;
 }
 async function saveProfile(){
-  const {error}=await sb.from('iptv_resellers').update({name:$('mName').value,app_name:$('mApp').value,logo_url:$('mLogo').value||null,whatsapp:$('mWhats').value.replace(/\D/g,'')||null,pix_key:$('mPix').value.trim()||null}).eq('user_id',me.user_id);
-  if(error)return msg(error.message);msg('Perfil salvo ✅');await loadAll();render();
+  // logo_url fica fora daqui de propósito: salvar o perfil nunca apaga a logo.
+  const {error}=await sb.from('iptv_resellers').update({name:$('mName').value,app_name:$('mApp').value,whatsapp:$('mWhats').value.replace(/\D/g,'')||null,pix_key:$('mPix').value.trim()||null}).eq('user_id',me.user_id);
+  if(error)return msg(error.message);profileDraft=null;msg('Perfil salvo ✅');await loadAll();render();
+}
+function captureProfileDraft(){
+  if($('mName'))profileDraft={name:$('mName').value,app_name:$('mApp').value,whatsapp:$('mWhats').value,pix_key:$('mPix').value};
+}
+// Reduz a imagem no próprio navegador: no máximo 512x512 e, se o PNG
+// passar de ~350 KB, vai diminuindo até caber. Devolve data URL PNG,
+// que é guardada direto em iptv_resellers.logo_url (sem bucket).
+async function resizeLogo(file){
+  const url=URL.createObjectURL(file);
+  try{
+    const img=await new Promise((ok,bad)=>{const i=new Image();i.onload=()=>ok(i);i.onerror=()=>bad(new Error('Não consegui abrir essa imagem. Tente outra PNG ou JPG.'));i.src=url});
+    const ow=img.naturalWidth,oh=img.naturalHeight;
+    if(!ow||!oh)throw new Error('Não consegui abrir essa imagem. Tente outra PNG ou JPG.');
+    let maxDim=512,dataUrl='';
+    while(true){
+      const scale=Math.min(1,maxDim/Math.max(ow,oh));
+      const w=Math.max(1,Math.round(ow*scale)),h=Math.max(1,Math.round(oh*scale));
+      const canvas=document.createElement('canvas');canvas.width=w;canvas.height=h;
+      canvas.getContext('2d').drawImage(img,0,0,w,h);
+      dataUrl=canvas.toDataURL('image/png');
+      if(dataUrl.length<=350*1024||maxDim<=64)break;
+      maxDim=Math.max(64,Math.floor(maxDim*0.75));
+    }
+    return dataUrl;
+  }finally{URL.revokeObjectURL(url)}
+}
+async function uploadLogo(input){
+  const file=input.files&&input.files[0];input.value='';
+  if(!file)return;
+  if(!['image/png','image/jpeg'].includes(file.type))return msg('Envie uma imagem PNG ou JPG.');
+  if(file.size>5*1024*1024)return msg('A imagem é muito grande. Envie uma de até 5 MB.');
+  const btn=$('mLogoBtn'),status=$('mLogoStatus');
+  if(btn){btn.disabled=true;btn.textContent='Enviando logo...'}
+  if(status)status.textContent='Preparando e salvando sua logo...';
+  try{
+    const dataUrl=await resizeLogo(file);
+    const {error}=await sb.from('iptv_resellers').update({logo_url:dataUrl}).eq('user_id',me.user_id);
+    if(error)throw new Error('Não salvou a logo. Confira a internet e tente de novo.');
+    captureProfileDraft();me.logo_url=dataUrl;render();
+    msg('Logo salva ✅ Seus clientes já veem a nova logo ao entrar no Norte Play e no Norte Max.');
+  }catch(e){
+    if(btn){btn.disabled=false;btn.textContent=me.logo_url?'Trocar logo':'Enviar logo'}
+    if(status)status.textContent='Imagem PNG ou JPG de até 5 MB. A logo salva na hora, não precisa tocar em Salvar perfil.';
+    msg(e.message||'Não salvou a logo. Tente de novo.');
+  }
+}
+async function removeLogo(){
+  if(!confirm('Remover sua logo e voltar para a logo padrão?'))return;
+  const {error}=await sb.from('iptv_resellers').update({logo_url:null}).eq('user_id',me.user_id);
+  if(error)return msg('Não removeu a logo. Confira a internet e tente de novo.');
+  captureProfileDraft();me.logo_url=null;render();
+  msg('Logo removida ✅ Voltou a logo padrão Norte Play/Norte Max.');
 }
 async function savePrices(){
   const prices={};for(const k of ['painel_banner','painel','universal_banner','universal'])prices[k]=parseFloat(($('sp-'+k).value||'').replace(',','.'))||null;
